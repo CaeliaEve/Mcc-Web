@@ -215,6 +215,134 @@
     if (authenticated && !$('btn-login').disabled) closeAuth();
   }
 
+  let aboutFocus = null;
+  let contributorsLoaded = false;
+  let contributorsLoading = false;
+  const GITHUB_REPO = 'CaeliaEve/Mcc-Web';
+  const DEFAULT_CONTRIBUTORS = [
+    {
+      login: 'CaeliaEve',
+      role: '作者 / 维护者',
+      html_url: 'https://github.com/CaeliaEve',
+      avatar_url: 'https://github.com/CaeliaEve.png?size=64',
+      contributions: null
+    }
+  ];
+
+  function isSafeHttpsUrl(value) {
+    try {
+      const parsed = new URL(String(value || ''));
+      return parsed.protocol === 'https:';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function renderContributors(list) {
+    const container = $('about-contributors-list');
+    if (!container) return;
+    const entries = Array.isArray(list) && list.length ? list : DEFAULT_CONTRIBUTORS;
+    const fragment = document.createDocumentFragment();
+    for (const item of entries) {
+      const login = String(item?.login || '').trim();
+      if (!login) continue;
+      const card = document.createElement('a');
+      card.className = 'mc-contributor-card';
+      card.href = isSafeHttpsUrl(item.html_url)
+        ? item.html_url
+        : `https://github.com/${encodeURIComponent(login)}`;
+      card.target = '_blank';
+      card.rel = 'noopener noreferrer';
+
+      const avatar = document.createElement('span');
+      avatar.className = 'mc-contributor-avatar';
+      const fallbackInitial = login.slice(0, 1).toUpperCase();
+      if (isSafeHttpsUrl(item.avatar_url)) {
+        const img = document.createElement('img');
+        img.src = item.avatar_url;
+        img.alt = '';
+        img.loading = 'lazy';
+        img.decoding = 'async';
+        img.referrerPolicy = 'no-referrer';
+        img.addEventListener('error', () => {
+          img.remove();
+          avatar.textContent = fallbackInitial;
+        });
+        avatar.appendChild(img);
+      } else {
+        avatar.textContent = fallbackInitial;
+      }
+
+      const info = document.createElement('span');
+      info.className = 'mc-contributor-info';
+      const name = document.createElement('span');
+      name.className = 'mc-contributor-name';
+      name.textContent = login;
+      const meta = document.createElement('span');
+      meta.className = 'mc-contributor-meta';
+      meta.textContent = typeof item.contributions === 'number'
+        ? `${item.contributions} 次提交`
+        : (item.role || '开源贡献者');
+      info.append(name, meta);
+
+      card.append(avatar, info);
+      fragment.appendChild(card);
+    }
+    container.replaceChildren(fragment);
+  }
+
+  async function loadContributors() {
+    if (contributorsLoaded || contributorsLoading) return;
+    contributorsLoading = true;
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = controller ? window.setTimeout(() => controller.abort(), 4000) : null;
+    try {
+      const response = await fetch(
+        `https://api.github.com/repos/${GITHUB_REPO}/contributors?per_page=12`,
+        {
+          headers: { Accept: 'application/vnd.github+json' },
+          signal: controller ? controller.signal : undefined
+        }
+      );
+      if (!response.ok) return;
+      const raw = await response.json();
+      if (!Array.isArray(raw)) return;
+      const people = raw
+        .filter((entry) => entry && entry.login && entry.type !== 'Bot' && !String(entry.login).endsWith('[bot]'))
+        .map((entry) => ({
+          login: String(entry.login),
+          html_url: entry.html_url,
+          avatar_url: entry.avatar_url,
+          contributions: Number.isFinite(entry.contributions) ? entry.contributions : null
+        }));
+      if (people.length) {
+        contributorsLoaded = true;
+        renderContributors(people);
+        text('about-contributors-hint', `共 ${people.length} 位贡献者（同步自 GitHub）`);
+      }
+    } catch (_) {
+      // Offline or rate-limited: keep the built-in contributor list quietly.
+    } finally {
+      contributorsLoading = false;
+      if (timer != null) window.clearTimeout(timer);
+    }
+  }
+
+  function openAbout() {
+    setDrawer(false);
+    aboutFocus = document.activeElement;
+    if (!contributorsLoaded) renderContributors(DEFAULT_CONTRIBUTORS);
+    visible('about-modal', true);
+    $('btn-close-about')?.focus();
+    loadContributors();
+  }
+
+  function closeAbout() {
+    visible('about-modal', false);
+    aboutFocus?.focus();
+    aboutFocus = null;
+  }
+
   function openPassword() {
     if (!authenticated) return;
     setDrawer(false);
@@ -1659,6 +1787,11 @@
     click(['btn-close-auth'], cancelAuth);
     click(['btn-change-password', 'drawer-btn-change-password', 'btn-warning-change-password'], openPassword);
     click(['btn-close-password'], cancelPassword);
+    click(['btn-brand-about', 'btn-open-about', 'drawer-btn-about'], openAbout);
+    click(['btn-close-about'], closeAbout);
+    on('about-modal', 'click', (event) => {
+      if (event.target === $('about-modal')) closeAbout();
+    });
     click(['btn-logout', 'drawer-btn-logout'], run(logout));
     on('auth-form', 'submit', (event) => { event.preventDefault(); login(); });
     on('password-form', 'submit', (event) => { event.preventDefault(); changePassword(); });
@@ -1749,6 +1882,7 @@
         if (pinDialog) finishPin(null);
         else if (pendingConfirm) finishConfirm(false);
         else if (isVisible('password-modal')) cancelPassword();
+        else if (isVisible('about-modal')) closeAbout();
         else if (isVisible('ms-auth-modal')) visible('ms-auth-modal', false);
         else if (isVisible('add-instance-modal')) cancelAddInstance();
         else if (isVisible('mobile-drawer')) setDrawer(false);

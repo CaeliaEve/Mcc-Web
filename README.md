@@ -1,11 +1,17 @@
-# Mcc-Web
+<div align="center">
+  <img src="mcc_web/static/logo.svg" alt="MCC-web Logo" width="96" height="96">
+  <h1>MCC-web</h1>
+  <p>面向 <strong>Minecraft 1.7.10 Forge / GT: New Horizons (GTNH)</strong> 的纯 Python 轻量级无头客户端与 Web 控制台</p>
+  <p>
+    <a href="https://github.com/CaeliaEve/Mcc-Web/actions/workflows/ci.yml"><img src="https://github.com/CaeliaEve/Mcc-Web/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+    <a href="https://github.com/CaeliaEve/Mcc-Web/actions/workflows/docker.yml"><img src="https://github.com/CaeliaEve/Mcc-Web/actions/workflows/docker.yml/badge.svg" alt="Docker"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-blue.svg" alt="License: GPL v3"></a>
+    <a href="pyproject.toml"><img src="https://img.shields.io/badge/Python-3.10%2B-3776AB.svg" alt="Python 3.10+"></a>
+  </p>
+  <p><strong>简体中文</strong> | <a href="README.en.md">English</a></p>
+</div>
 
-[![CI](https://github.com/CaeliaEve/Mcc-Web/actions/workflows/ci.yml/badge.svg)](https://github.com/CaeliaEve/Mcc-Web/actions/workflows/ci.yml)
-[![Docker](https://github.com/CaeliaEve/Mcc-Web/actions/workflows/docker.yml/badge.svg)](https://github.com/CaeliaEve/Mcc-Web/actions/workflows/docker.yml)
-[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
-[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](pyproject.toml)
-
-面向 **Minecraft 1.7.10 Forge / GT: New Horizons (GTNH)** 的纯 Python 轻量级无头客户端与 Web 控制台——打开浏览器即可多开挂机、实时管理背包、浏览 2D 任务书、领奖直丢以及售货机自动购入。
+打开浏览器即可多开挂机、实时管理背包、浏览 2D 任务书、领奖直丢以及售货机自动购入。
 
 ## 核心功能
 

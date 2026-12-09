@@ -512,3 +512,43 @@ class TestFrontend(AioHTTPTestCase):
         setup = self._function(views, "setupAutoBuy")
         self.assertRegex(setup, r"(?s)setInterval\(\(\) => \{.*renderVendingClock\(view\);\s*\}, 1000\);")
         self.assertNotIn("apiFetch", setup)
+
+    async def test_brand_logo_and_about_contributors_modal_contracts(self):
+        logo = await self._get_text("/static/logo.svg")
+        self.assertIn('viewBox="0 0 24 24"', logo)
+        self.assertIn('shape-rendering="crispEdges"', logo)
+
+        html = await self._get_text("/")
+        index = IndexMarkup(html)
+        self.assertIn("<title>MCC-web", html)
+        self.assertIn('<link rel="icon" type="image/svg+xml" href="/static/logo.svg">', html)
+        for element_id in (
+            "btn-brand-about",
+            "btn-open-about",
+            "drawer-btn-about",
+            "about-modal",
+            "btn-close-about",
+            "about-contributors-list",
+        ):
+            with self.subTest(element_id=element_id):
+                self.assertIn(element_id, index.ids)
+        self.assertIn("https://github.com/CaeliaEve/Mcc-Web", html)
+        self.assertIn("https://github.com/CaeliaEve/NeoNEI-Exporter", html)
+        self.assertIn("https://github.com/MCCTeam/Minecraft-Console-Client", html)
+
+        app = await self._get_text(APP_JS)
+        for token in (
+            "openAbout",
+            "closeAbout",
+            "loadContributors",
+            "isSafeHttpsUrl",
+            "['btn-brand-about', 'btn-open-about', 'drawer-btn-about']",
+            "else if (isVisible('about-modal')) closeAbout();",
+        ):
+            with self.subTest(token=token):
+                self.assertIn(token, app)
+
+        css = await self._get_text(CSS)
+        for selector in (r"\.mc-sidebar-about\s*\{", r"\.mc-modal-about\s*\{", r"\.mc-contributor-card\s*\{"):
+            with self.subTest(selector=selector):
+                self.assertRegex(css, selector)
