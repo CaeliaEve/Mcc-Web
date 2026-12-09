@@ -503,41 +503,43 @@
 
   <div id="about-modal" class="mc-modal-backdrop hidden" hidden>
     <section class="mc-modal mc-modal-about" role="dialog" aria-modal="true" aria-labelledby="about-title">
-      <header class="mc-panel-header">
-        <h2 id="about-title" class="mc-panel-title">关于 MCC-web</h2>
-        <button id="btn-close-about" class="mc-btn mc-btn-sm" type="button">关闭</button>
-      </header>
-      <div class="mc-subpanel mc-about-hero">
-        <img class="mc-pixel-art mc-about-logo" src="/static/logo.svg" width="48" height="48" alt="MCC-web Logo">
-        <div class="mc-about-summary">
-          <div class="mc-about-title-row">
-            <strong>MCC-web</strong>
-            <span class="mc-badge">v0.4.0</span>
-            <span class="mc-badge mc-badge-online">GPL-3.0</span>
+      <div class="mc-about-banner">
+        <button id="btn-close-about" class="mc-about-close" type="button" aria-label="关闭关于弹窗">关闭</button>
+        <div class="mc-about-hero">
+          <div class="mc-about-logo-well">
+            <img class="mc-pixel-art mc-about-logo" src="/static/logo.svg" width="48" height="48" alt="MCC-web Logo">
           </div>
-          <p class="mc-form-note">面向 Minecraft 1.7.10 Forge / GT: New Horizons 的纯 Python 轻量级无头客户端与 Web 控制台。</p>
+          <div class="mc-about-summary">
+            <div class="mc-about-title-row">
+              <h2 id="about-title" class="mc-about-title">MCC-web</h2>
+              <span class="mc-about-tag">v0.4.0</span>
+              <span class="mc-about-tag is-license">GPL-3.0</span>
+            </div>
+            <p class="mc-about-desc">面向 Minecraft 1.7.10 Forge / GTNH 的纯 Python 轻量级无头 Web 控制台</p>
+          </div>
+        </div>
+        <div class="mc-about-links">
+          <a class="mc-btn mc-btn-primary mc-btn-sm" href="https://github.com/CaeliaEve/Mcc-Web" target="_blank" rel="noopener noreferrer">GitHub 仓库 ↗</a>
+          <a class="mc-btn mc-btn-sm" href="https://github.com/CaeliaEve/Mcc-Web/issues" target="_blank" rel="noopener noreferrer">反馈问题</a>
+          <a class="mc-btn mc-btn-sm" href="https://github.com/CaeliaEve/Mcc-Web/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">开源协议</a>
         </div>
       </div>
-      <div class="mc-about-links">
-        <a class="mc-btn mc-btn-primary mc-btn-sm" href="https://github.com/CaeliaEve/Mcc-Web" target="_blank" rel="noopener noreferrer">GitHub 仓库</a>
-        <a class="mc-btn mc-btn-sm" href="https://github.com/CaeliaEve/Mcc-Web/issues" target="_blank" rel="noopener noreferrer">反馈问题</a>
-        <a class="mc-btn mc-btn-sm" href="https://github.com/CaeliaEve/Mcc-Web/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">开源协议</a>
-      </div>
-      <section class="mc-subpanel mc-about-section" aria-labelledby="about-contributors-title">
-        <header class="mc-about-section-head">
-          <h3 id="about-contributors-title" class="mc-panel-title">贡献者</h3>
-          <span id="about-contributors-hint" class="mc-form-note">开源维护与社区贡献</span>
-        </header>
-        <div id="about-contributors-list" class="mc-contributors-grid"></div>
-      </section>
-      <section class="mc-subpanel mc-about-section" aria-labelledby="about-credits-title">
-        <h3 id="about-credits-title" class="mc-panel-title">致谢</h3>
-        <div class="mc-about-credits">
+      <div class="mc-about-body">
+        <div class="mc-about-contrib-row">
+          <span class="mc-about-label">贡献者</span>
+          <div id="about-contributors-list" class="mc-contributors-list"></div>
+        </div>
+        <div class="mc-about-divider" aria-hidden="true"></div>
+        <footer class="mc-about-credits" aria-label="致谢">
+          <span>致谢</span>
+          <span aria-hidden="true">·</span>
           <a href="https://github.com/MCCTeam/Minecraft-Console-Client" target="_blank" rel="noopener noreferrer">Minecraft-Console-Client</a>
+          <span aria-hidden="true">·</span>
           <a href="https://github.com/CaeliaEve/NeoNEI-Exporter" target="_blank" rel="noopener noreferrer">NeoNEI-Exporter</a>
+          <span aria-hidden="true">·</span>
           <a href="https://github.com/GTNewHorizons" target="_blank" rel="noopener noreferrer">GT: New Horizons</a>
-        </div>
-      </section>
+        </footer>
+      </div>
     </section>
   </div>
 

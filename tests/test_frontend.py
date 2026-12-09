@@ -542,13 +542,21 @@ class TestFrontend(AioHTTPTestCase):
             "closeAbout",
             "loadContributors",
             "isSafeHttpsUrl",
+            "mc-contributor-chip",
             "['btn-brand-about', 'btn-open-about', 'drawer-btn-about']",
             "else if (isVisible('about-modal')) closeAbout();",
         ):
             with self.subTest(token=token):
                 self.assertIn(token, app)
+        self.assertNotIn("次提交", app)
 
         css = await self._get_text(CSS)
-        for selector in (r"\.mc-sidebar-about\s*\{", r"\.mc-modal-about\s*\{", r"\.mc-contributor-card\s*\{"):
+        for selector in (
+            r"\.mc-sidebar-about\s*\{",
+            r"\.mc-modal-about\s*\{",
+            r"\.mc-about-banner\s*\{",
+            r"\.mc-contributor-chip\s*\{",
+            r"\.mc-about-credits\s*\{",
+        ):
             with self.subTest(selector=selector):
                 self.assertRegex(css, selector)

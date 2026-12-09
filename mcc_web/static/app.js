@@ -222,10 +222,8 @@
   const DEFAULT_CONTRIBUTORS = [
     {
       login: 'CaeliaEve',
-      role: '作者 / 维护者',
       html_url: 'https://github.com/CaeliaEve',
-      avatar_url: 'https://github.com/CaeliaEve.png?size=64',
-      contributions: null
+      avatar_url: 'https://github.com/CaeliaEve.png?size=64'
     }
   ];
 
@@ -246,13 +244,13 @@
     for (const item of entries) {
       const login = String(item?.login || '').trim();
       if (!login) continue;
-      const card = document.createElement('a');
-      card.className = 'mc-contributor-card';
-      card.href = isSafeHttpsUrl(item.html_url)
+      const chip = document.createElement('a');
+      chip.className = 'mc-contributor-chip';
+      chip.href = isSafeHttpsUrl(item.html_url)
         ? item.html_url
         : `https://github.com/${encodeURIComponent(login)}`;
-      card.target = '_blank';
-      card.rel = 'noopener noreferrer';
+      chip.target = '_blank';
+      chip.rel = 'noopener noreferrer';
 
       const avatar = document.createElement('span');
       avatar.className = 'mc-contributor-avatar';
@@ -273,20 +271,12 @@
         avatar.textContent = fallbackInitial;
       }
 
-      const info = document.createElement('span');
-      info.className = 'mc-contributor-info';
       const name = document.createElement('span');
       name.className = 'mc-contributor-name';
       name.textContent = login;
-      const meta = document.createElement('span');
-      meta.className = 'mc-contributor-meta';
-      meta.textContent = typeof item.contributions === 'number'
-        ? `${item.contributions} 次提交`
-        : (item.role || '开源贡献者');
-      info.append(name, meta);
 
-      card.append(avatar, info);
-      fragment.appendChild(card);
+      chip.append(avatar, name);
+      fragment.appendChild(chip);
     }
     container.replaceChildren(fragment);
   }
@@ -312,13 +302,11 @@
         .map((entry) => ({
           login: String(entry.login),
           html_url: entry.html_url,
-          avatar_url: entry.avatar_url,
-          contributions: Number.isFinite(entry.contributions) ? entry.contributions : null
+          avatar_url: entry.avatar_url
         }));
       if (people.length) {
         contributorsLoaded = true;
         renderContributors(people);
-        text('about-contributors-hint', `共 ${people.length} 位贡献者（同步自 GitHub）`);
       }
     } catch (_) {
       // Offline or rate-limited: keep the built-in contributor list quietly.
