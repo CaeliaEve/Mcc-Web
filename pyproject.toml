@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mcc-web"
+version = "0.4.0"
+description = "Pure-Python lightweight headless client & Web console for Minecraft 1.7.10 Forge / GTNH"
+readme = "README.md"
+license = {text = "GPL-3.0-or-later"}
+authors = [{name = "CaeliaEve"}]
+requires-python = ">=3.10"
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Web Environment",
+    "Intended Audience :: End Users/Desktop",
+    "License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Games/Entertainment",
+]
+dependencies = ["aiohttp>=3.9", "cryptography>=42.0"]
+
+[project.urls]
+Homepage = "https://github.com/CaeliaEve/Mcc-Web"
+Repository = "https://github.com/CaeliaEve/Mcc-Web"
+Issues = "https://github.com/CaeliaEve/Mcc-Web/issues"
+
+[project.optional-dependencies]
+deploy = ["paramiko>=3.0"]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+mcc-web = "mcc_web.main:main"
+
+[tool.setuptools.packages.find]
+include = ["mcc_web*"]
+
+[tool.setuptools.package-data]
+mcc_web = ["static/*.html", "static/*.js", "static/*.css"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+norecursedirs = ["scratch", ".superpowers", ".venv", ".git"]
+addopts = "-q"

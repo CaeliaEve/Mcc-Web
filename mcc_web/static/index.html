@@ -1,0 +1,504 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GTNH 像素控制台 · AFK / 交互双模式</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2016%2016%22%20shape-rendering%3D%22crispEdges%22%3E%3Cpath%20fill%3D%22%2319151d%22%20d%3D%22M1%203h14v11H1z%22%2F%3E%3Cpath%20fill%3D%22%23895738%22%20d%3D%22M2%204h12v9H2z%22%2F%3E%3Cpath%20fill%3D%22%23603924%22%20d%3D%22M2%2011h3v2H2zM7%209h2v2H7zM11%2011h3v2h-3z%22%2F%3E%3Cpath%20fill%3D%22%23b98254%22%20d%3D%22M4%208h2v2H4zM10%208h2v2h-2zM6%2012h2v1H6z%22%2F%3E%3Cpath%20fill%3D%22%23477c2b%22%20d%3D%22M2%204h12v3h-2v1h-2V7H8v1H6V7H4v1H2z%22%2F%3E%3Cpath%20fill%3D%22%238cc74a%22%20d%3D%22M2%204h12v1H2zM3%205h3v1H3zM9%205h2v1H9z%22%2F%3E%3C%2Fsvg%3E">
+  <link rel="stylesheet" href="/static/mc-theme.css">
+  <script defer src="/static/app.js"></script>
+  <script defer src="/static/gtnh_views.js"></script>
+</head>
+<body>
+  <div class="mc-app">
+    <header class="mc-topbar">
+      <button id="btn-mobile-drawer" class="mc-btn mc-btn-sm mc-mobile-menu-btn" type="button" aria-controls="mobile-drawer" aria-haspopup="dialog">菜单</button>
+      <div class="mc-brand">
+        <svg class="mc-pixel-art" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true">
+          <path fill="#19151d" d="M1 3h14v11H1z"/>
+          <path fill="#895738" d="M2 4h12v9H2z"/>
+          <path fill="#603924" d="M2 11h3v2H2zM7 9h2v2H7zM11 11h3v2h-3z"/>
+          <path fill="#b98254" d="M4 8h2v2H4zM10 8h2v2h-2zM6 12h2v1H6z"/>
+          <path fill="#477c2b" d="M2 4h12v3h-2v1h-2V7H8v1H6V7H4v1H2z"/>
+          <path fill="#8cc74a" d="M2 4h12v1H2zM3 5h3v1H3zM9 5h2v1H9z"/>
+        </svg>
+        <span>GTNH 像素控制台</span>
+      </div>
+      <div class="mc-active-instance" aria-label="当前实例状态">
+        <span id="top-status-lamp" class="mc-lamp is-offline" aria-hidden="true"></span>
+        <strong id="top-active-player">—</strong>
+        <span id="top-active-server">—</span>
+        <span id="top-active-dim" class="mc-badge">DIM 0</span>
+        <span id="top-status-badge" class="mc-badge mc-badge-offline">离线</span>
+      </div>
+      <div class="mc-mode-switch" role="group" aria-label="运行模式切换">
+        <button id="btn-mode-afk" class="mc-mode-btn" type="button" data-mode="afk">挂机 AFK</button>
+        <button id="btn-mode-gtnh" class="mc-mode-btn" type="button" data-mode="gtnh_interactive">GTNH 交互</button>
+      </div>
+      <div class="mc-hud-actions">
+        <button id="btn-theme-toggle" class="mc-btn mc-btn-sm mc-theme-btn" type="button">暗夜 ⇄ 原版</button>
+        <button id="btn-toggle-voice" class="mc-btn mc-btn-sm" type="button">语音: 关</button>
+        <button id="btn-relogin" class="mc-btn mc-btn-sm" type="button">凭据</button>
+        <button id="btn-change-password" class="mc-btn mc-btn-sm" type="button" aria-haspopup="dialog" disabled>修改密码</button>
+        <button id="btn-logout" class="mc-btn mc-btn-sm mc-btn-danger" type="button">退出</button>
+      </div>
+    </header>
+
+    <div class="mc-workspace">
+      <aside id="desktop-sidebar" class="mc-sidebar" aria-label="实例管理">
+        <section class="mc-panel" aria-labelledby="roster-title">
+          <header class="mc-panel-header">
+            <h2 id="roster-title" class="mc-panel-title">多实例列表</h2>
+            <span id="roster-online-summary" class="mc-badge">0 在线</span>
+            <button id="btn-add-instance" class="mc-btn mc-btn-primary mc-btn-sm" type="button">+ 新建</button>
+          </header>
+          <div id="instance-roster-list" class="mc-roster"></div>
+        </section>
+
+        <section class="mc-panel" aria-labelledby="active-bot-title">
+          <header class="mc-panel-header">
+            <h2 id="active-bot-title" class="mc-panel-title">当前实例</h2>
+            <span id="active-bot-lock-badge" class="mc-badge hidden">PIN</span>
+            <span id="status-badge" class="mc-badge mc-badge-offline">离线</span>
+          </header>
+          <div class="mc-subpanel mc-form-grid">
+            <div class="mc-field">角色 <strong id="active-bot-player">—</strong></div>
+            <div class="mc-field">服务器 <strong id="active-bot-server">—</strong></div>
+            <div class="mc-field">认证 <strong id="active-bot-auth">—</strong></div>
+            <div class="mc-field">模式 <strong id="active-bot-mode">—</strong></div>
+            <div class="mc-field">运行时间 <strong id="uptime-value">—</strong></div>
+            <div class="mc-field">维度 <strong id="active-bot-dim">DIM 0</strong></div>
+          </div>
+          <div class="mc-stat-strip">
+            <button id="btn-start" class="mc-btn mc-btn-primary" type="button">启动</button>
+            <button id="btn-stop" class="mc-btn mc-btn-danger" type="button">停止</button>
+          </div>
+        </section>
+
+        <section class="mc-panel" aria-labelledby="sidebar-afk-title">
+          <header class="mc-panel-header">
+            <h2 id="sidebar-afk-title" class="mc-panel-title">挂机守护</h2>
+          </header>
+          <div class="mc-stat-strip">
+            <span>重连 <strong id="sidebar-relog-status">—</strong></span>
+            <span>心跳 <strong id="sidebar-afk-status">—</strong></span>
+            <span>保活 <strong id="sidebar-keeper-status">—</strong></span>
+          </div>
+          <button id="btn-jump-afk" class="mc-btn mc-btn-sm" type="button">配置挂机守护</button>
+        </section>
+      </aside>
+
+      <main class="mc-main mc-panel" aria-label="实例工作区">
+        <div id="workspace-tabs" class="mc-tabs" role="tablist" aria-label="工作区视图">
+          <button id="tab-terminal" class="mc-tab is-active" type="button" role="tab" data-tab="terminal" aria-selected="true" aria-controls="view-terminal">
+            聊天终端 <span id="console-line-count" class="mc-tab-badge">0</span>
+          </button>
+          <button id="tab-afk" class="mc-tab" type="button" role="tab" data-tab="afk" aria-selected="false" aria-controls="view-afk">
+            挂机守护 <span id="tab-badge-afk" class="mc-tab-badge">0</span>
+          </button>
+          <button id="tab-inventory" class="mc-tab" type="button" role="tab" data-tab="inventory" aria-selected="false" aria-controls="view-inventory">
+            玩家背包 <span id="tab-badge-inv" class="mc-tab-badge">0</span>
+          </button>
+          <button id="tab-quests" class="mc-tab" type="button" role="tab" data-tab="quests" aria-selected="false" aria-controls="view-quests">
+            任务书 <span id="tab-badge-quests" class="mc-tab-badge">0</span>
+          </button>
+          <button id="tab-quests-2d" class="mc-tab" type="button" role="tab" data-tab="quests-2d" aria-selected="false" aria-controls="view-quests-2d">
+            任务书 2D <span id="tab-badge-quests-2d" class="mc-tab-badge">0</span>
+          </button>
+          <button id="tab-vending" class="mc-tab" type="button" role="tab" data-tab="vending" aria-selected="false" aria-controls="view-vending">
+            售货机 <span id="tab-dot-vending" class="mc-tab-dot hidden" aria-hidden="true"></span>
+          </button>
+          <div class="mc-hud-actions" role="group" aria-label="终端显示设置">
+            <button id="btn-autoscroll" class="mc-btn mc-btn-sm" type="button">滚屏: 开</button>
+            <button id="btn-clear" class="mc-btn mc-btn-sm" type="button">清屏</button>
+          </div>
+        </div>
+
+        <div id="password-warning-banner" class="mc-banner mc-password-warning hidden" hidden>
+          <span role="status">当前仍在使用初始密码，请尽快修改。</span>
+          <button id="btn-warning-change-password" class="mc-btn mc-btn-gold mc-btn-sm" type="button" aria-haspopup="dialog">修改密码</button>
+        </div>
+
+        <div id="auth-action-banner" class="mc-banner hidden">
+          <span id="auth-banner-text" role="status"></span>
+          <button id="btn-open-ms-auth" class="mc-btn mc-btn-diamond mc-btn-sm" type="button">查看设备码</button>
+          <button id="btn-dismiss-auth-banner" class="mc-btn mc-btn-sm" type="button">关闭提示</button>
+        </div>
+
+        <section id="view-terminal" class="mc-view mc-console-wrap" role="tabpanel" aria-labelledby="tab-terminal">
+          <div id="console-box" class="mc-console" role="log" aria-live="polite" aria-label="聊天日志" tabindex="0"></div>
+          <div id="quick-hotbar" class="mc-hotbar" role="group" aria-label="快捷命令">
+            <button class="mc-hotbar-slot quick-cmd" type="button" data-cmd="/ping">/ping</button>
+            <button class="mc-hotbar-slot quick-cmd" type="button" data-cmd="/money">/money</button>
+            <button class="mc-hotbar-slot quick-cmd" type="button" data-cmd="/list">/list</button>
+            <button class="mc-hotbar-slot quick-cmd" type="button" data-cmd="/spawn">/spawn</button>
+            <button class="mc-hotbar-slot quick-cmd" type="button" data-cmd="/tps">/tps</button>
+            <button class="mc-hotbar-slot quick-cmd" type="button" data-cmd="/home">/home</button>
+          </div>
+          <div id="command-dock" class="mc-cmd-dock">
+            <span id="cmd-prefix" aria-hidden="true">&gt;</span>
+            <button id="cmd-pin-badge" class="mc-btn mc-btn-sm mc-btn-gold hidden" type="button" aria-label="解锁命令 PIN">[PIN]</button>
+            <label class="sr-only" for="cmd-input">聊天消息或命令</label>
+            <input id="cmd-input" class="mc-input" type="text" placeholder="输入聊天消息或 /命令" autocomplete="off">
+            <button id="btn-send" class="mc-btn mc-btn-primary" type="button">发送</button>
+          </div>
+        </section>
+
+        <section id="view-afk" class="mc-view hidden" role="tabpanel" aria-labelledby="tab-afk">
+          <form id="afk-config-form" method="post">
+            <div class="mc-afk-grid">
+              <fieldset class="mc-subpanel">
+                <legend class="mc-panel-title">自动重连 (AutoRelog)</legend>
+                <div class="mc-form-grid">
+                  <div class="mc-field">
+                    <input id="afk-relog-enabled" class="mc-checkbox" type="checkbox" name="relog_enabled">
+                    <label for="afk-relog-enabled">启用自动重连</label>
+                  </div>
+                  <div class="mc-field">
+                    <input id="afk-relog-ignore-kick" class="mc-checkbox" type="checkbox" name="relog_ignore_kick">
+                    <label for="afk-relog-ignore-kick">忽略踢出提示</label>
+                  </div>
+                  <div class="mc-field">
+                    <label for="afk-relog-delay">重连延迟</label>
+                    <input id="afk-relog-delay" class="mc-input" type="number" name="relog_delay" min="0" step="any">
+                  </div>
+                  <div class="mc-field">
+                    <label for="afk-relog-retries">重试次数（-1 不限）</label>
+                    <input id="afk-relog-retries" class="mc-input" type="number" name="relog_retries" min="-1">
+                  </div>
+                </div>
+              </fieldset>
+
+              <fieldset class="mc-subpanel">
+                <legend class="mc-panel-title">防 AFK 心跳 (Anti-AFK)</legend>
+                <div class="mc-form-grid">
+                  <div class="mc-field">
+                    <input id="afk-anti-enabled" class="mc-checkbox" type="checkbox" name="anti_enabled">
+                    <label for="afk-anti-enabled">启用心跳</label>
+                  </div>
+                  <div class="mc-field">
+                    <label for="afk-anti-delay">心跳间隔</label>
+                    <input id="afk-anti-delay" class="mc-input" type="number" name="anti_delay" min="0" step="any">
+                  </div>
+                </div>
+                <div class="mc-field">
+                  <label for="afk-anti-cmd">心跳命令</label>
+                  <input id="afk-anti-cmd" class="mc-input" type="text" name="anti_cmd" autocomplete="off">
+                </div>
+                <div class="mc-stat-strip">
+                  <span>已发送 <strong id="afk-sent-count">0</strong> 次</span>
+                  <span>最近发送 <strong id="afk-last-sent">—</strong></span>
+                </div>
+              </fieldset>
+
+              <fieldset class="mc-subpanel">
+                <legend class="mc-panel-title">方块右键保活 (Block Keeper · C08)</legend>
+                <div class="mc-form-grid">
+                  <div class="mc-field">
+                    <input id="afk-keeper-enabled" class="mc-checkbox" type="checkbox" name="keeper_enabled">
+                    <label for="afk-keeper-enabled">启用方块保活</label>
+                  </div>
+                  <div class="mc-field">
+                    <label for="afk-keeper-interval">右键间隔</label>
+                    <input id="afk-keeper-interval" class="mc-input" type="number" name="keeper_interval" min="0" step="any">
+                  </div>
+                  <div class="mc-field">
+                    <label for="afk-keeper-x">方块 X</label>
+                    <input id="afk-keeper-x" class="mc-input" type="number" name="keeper_x">
+                  </div>
+                  <div class="mc-field">
+                    <label for="afk-keeper-y">方块 Y</label>
+                    <input id="afk-keeper-y" class="mc-input" type="number" name="keeper_y">
+                  </div>
+                  <div class="mc-field">
+                    <label for="afk-keeper-z">方块 Z</label>
+                    <input id="afk-keeper-z" class="mc-input" type="number" name="keeper_z">
+                  </div>
+                  <div class="mc-field">
+                    <label for="afk-keeper-dir">点击面</label>
+                    <select id="afk-keeper-dir" class="mc-select" name="keeper_dir">
+                      <option value="0">下</option>
+                      <option value="1">上</option>
+                      <option value="2">北</option>
+                      <option value="3">南</option>
+                      <option value="4">西</option>
+                      <option value="5">东</option>
+                    </select>
+                  </div>
+                  <div class="mc-field">
+                    <label for="afk-keeper-autoclose">自动关闭延迟</label>
+                    <input id="afk-keeper-autoclose" class="mc-input" type="number" name="keeper_autoclose" min="0" step="any">
+                  </div>
+                  <div class="mc-field">
+                    <label for="afk-keeper-timeout">界面等待超时</label>
+                    <input id="afk-keeper-timeout" class="mc-input" type="number" name="keeper_timeout" min="0" step="any">
+                  </div>
+                </div>
+                <div class="mc-stat-strip">
+                  <button id="btn-block-interact-now" class="mc-btn mc-btn-gold" type="button">立即右键测试</button>
+                  <span id="afk-keeper-gui-status" class="mc-badge" role="status">等待交互</span>
+                </div>
+              </fieldset>
+            </div>
+            <footer class="mc-stat-strip">
+              <button id="btn-save-afk" class="mc-btn mc-btn-primary" type="submit" disabled>保存并实时生效</button>
+              <button id="btn-reload-afk" class="mc-btn" type="button">重新读取</button>
+            </footer>
+          </form>
+        </section>
+
+        <section id="view-inventory" class="mc-view hidden" role="tabpanel" aria-label="玩家背包"></section>
+        <section id="view-quests" class="mc-view hidden" role="tabpanel" aria-label="任务书"></section>
+        <section id="view-quests-2d" class="mc-view hidden" role="tabpanel" aria-label="任务书 2D"></section>
+        <section id="view-vending" class="mc-view hidden" role="tabpanel" aria-label="售货机"></section>
+      </main>
+    </div>
+  </div>
+
+  <div id="drawer-backdrop" class="mc-drawer-backdrop hidden" aria-hidden="true"></div>
+  <aside id="mobile-drawer" class="mc-drawer hidden" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
+    <header class="mc-panel-header">
+      <h2 id="drawer-title" class="mc-panel-title">实例菜单</h2>
+      <button id="btn-close-drawer" class="mc-btn mc-btn-sm" type="button">关闭</button>
+    </header>
+    <section class="mc-panel" aria-labelledby="drawer-roster-title">
+      <header class="mc-panel-header">
+        <h3 id="drawer-roster-title" class="mc-panel-title">多实例列表</h3>
+        <button id="drawer-btn-add-instance" class="mc-btn mc-btn-primary mc-btn-sm" type="button">+ 新建</button>
+      </header>
+      <div id="drawer-bot-roster" class="mc-roster"></div>
+    </section>
+    <section class="mc-panel" aria-labelledby="drawer-active-title">
+      <header class="mc-panel-header">
+        <h3 id="drawer-active-title" class="mc-panel-title">当前实例</h3>
+      </header>
+      <div id="drawer-active-summary" class="mc-subpanel">—</div>
+      <div class="mc-stat-strip">
+        <button id="drawer-btn-start" class="mc-btn mc-btn-primary mc-btn-sm" type="button">启动</button>
+        <button id="drawer-btn-stop" class="mc-btn mc-btn-danger mc-btn-sm" type="button">停止</button>
+      </div>
+      <div class="mc-mode-switch" role="group" aria-label="运行模式切换">
+        <button id="drawer-btn-mode-afk" class="mc-mode-btn" type="button">挂机 AFK</button>
+        <button id="drawer-btn-mode-gtnh" class="mc-mode-btn" type="button">GTNH 交互</button>
+      </div>
+    </section>
+    <div class="mc-stat-strip" role="group" aria-label="控制台操作">
+      <button id="drawer-btn-theme" class="mc-btn mc-btn-sm mc-theme-btn" type="button">暗夜 ⇄ 原版</button>
+      <button id="drawer-btn-auth" class="mc-btn mc-btn-sm" type="button">凭据</button>
+      <button id="drawer-btn-change-password" class="mc-btn mc-btn-sm" type="button" aria-haspopup="dialog" disabled>修改密码</button>
+      <button id="drawer-btn-logout" class="mc-btn mc-btn-sm mc-btn-danger" type="button">退出</button>
+    </div>
+  </aside>
+
+  <div id="auth-modal" class="mc-modal-backdrop hidden">
+    <section class="mc-modal" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+      <header class="mc-panel-header">
+        <h2 id="auth-title" class="mc-panel-title">控制台登录</h2>
+        <button id="btn-close-auth" class="mc-btn mc-btn-sm hidden" type="button" hidden>关闭</button>
+      </header>
+      <form id="auth-form" method="post">
+        <div class="mc-field">
+          <label for="password-input">控制台密码</label>
+          <input id="password-input" class="mc-input" type="password" name="password" autocomplete="current-password" aria-describedby="auth-error" required>
+        </div>
+        <p id="auth-error" class="mc-form-error" role="alert"></p>
+        <button id="btn-login" class="mc-btn mc-btn-primary" type="submit">登录</button>
+      </form>
+    </section>
+  </div>
+
+  <div id="password-modal" class="mc-modal-backdrop hidden" hidden>
+    <section class="mc-modal" role="dialog" aria-modal="true" aria-labelledby="password-title">
+      <header class="mc-panel-header">
+        <h2 id="password-title" class="mc-panel-title">修改控制台密码</h2>
+        <button id="btn-close-password" class="mc-btn mc-btn-sm" type="button">关闭</button>
+      </header>
+      <form id="password-form" class="mc-password-form" method="post">
+        <div class="mc-field">
+          <label for="current-password">当前密码</label>
+          <input id="current-password" class="mc-input" type="password" name="current_password" autocomplete="current-password" required>
+        </div>
+        <div class="mc-field">
+          <label for="new-password">新密码（8–128 个字符）</label>
+          <input id="new-password" class="mc-input" type="password" name="new_password" autocomplete="new-password" aria-describedby="password-error" required>
+        </div>
+        <div class="mc-field">
+          <label for="confirm-new-password">确认新密码</label>
+          <input id="confirm-new-password" class="mc-input" type="password" autocomplete="new-password" aria-describedby="password-error" required>
+        </div>
+        <p id="password-error" class="mc-form-error" role="alert"></p>
+        <button id="btn-save-password" class="mc-btn mc-btn-primary" type="submit">保存新密码</button>
+      </form>
+    </section>
+  </div>
+
+  <div id="add-instance-modal" class="mc-modal-backdrop hidden" hidden>
+    <section class="mc-modal mc-modal-instance" role="dialog" aria-modal="true" aria-labelledby="add-instance-title" aria-describedby="add-instance-intro">
+      <header class="mc-panel-header">
+        <div>
+          <h2 id="add-instance-title" class="mc-panel-title">新建挂机实例</h2>
+          <p id="add-instance-intro" class="mc-form-note">填好服务器和账号，就可以让角色上线。</p>
+        </div>
+        <button id="btn-close-add-instance" class="mc-btn mc-btn-sm" type="button">关闭</button>
+      </header>
+      <form id="add-instance-form" class="mc-instance-form" method="post">
+        <div class="mc-instance-form-body">
+          <section class="mc-subpanel mc-form-section" aria-labelledby="add-inst-server-title">
+            <h3 id="add-inst-server-title" class="mc-panel-title">基本信息与服务器</h3>
+            <div class="mc-field">
+              <label for="add-inst-name">实例名称</label>
+              <input id="add-inst-name" class="mc-input" type="text" name="name" placeholder="例如：挂机小号 1" required>
+            </div>
+            <div class="mc-server-row">
+              <div class="mc-field">
+                <label for="add-inst-host">服务器地址</label>
+                <input id="add-inst-host" class="mc-input" type="text" name="host" placeholder="mc.example.com" spellcheck="false" aria-describedby="add-inst-host-hint" required>
+              </div>
+              <div class="mc-field">
+                <label for="add-inst-port">端口</label>
+                <input id="add-inst-port" class="mc-input" type="number" name="port" value="25565" min="1" max="65535">
+              </div>
+            </div>
+            <p id="add-inst-host-hint" class="mc-form-note">支持域名:端口和 IPv6。IPv6 带端口时，请写成 [地址]:端口。</p>
+          </section>
+
+          <section class="mc-subpanel mc-form-section" aria-labelledby="add-inst-account-title">
+            <h3 id="add-inst-account-title" class="mc-panel-title">账号与登录方式</h3>
+            <select id="add-inst-account-type" name="account_type" hidden>
+              <option value="microsoft" selected>微软正版</option>
+              <option value="yggdrasil">外置皮肤站</option>
+              <option value="offline">离线模式</option>
+            </select>
+            <div class="mc-mode-switch mc-segment-group" role="group" aria-label="登录方式" data-add-choice="add-inst-account-type">
+              <button class="mc-mode-btn" type="button" value="microsoft" aria-pressed="true">微软正版</button>
+              <button class="mc-mode-btn" type="button" value="yggdrasil" aria-pressed="false">外置皮肤站</button>
+              <button class="mc-mode-btn" type="button" value="offline" aria-pressed="false">离线模式</button>
+            </div>
+            <div class="mc-account-row">
+              <div class="mc-field">
+                <label id="add-inst-login-label" for="add-inst-login">角色备注（可选）</label>
+                <input id="add-inst-login" class="mc-input" type="text" name="login" placeholder="留空也可以，登录后自动识别" autocomplete="off" spellcheck="false" aria-describedby="add-inst-auth-hint">
+              </div>
+              <div class="mc-field hidden" hidden>
+                <label for="add-inst-password">账号密码</label>
+                <input id="add-inst-password" class="mc-input" type="password" name="account_password" autocomplete="new-password" disabled>
+              </div>
+            </div>
+            <div class="mc-field hidden" hidden>
+              <label for="add-inst-auth-url">皮肤站 Yggdrasil API 地址</label>
+              <input id="add-inst-auth-url" class="mc-input" type="url" name="auth_url" placeholder="https://skin.example.com/api/yggdrasil" spellcheck="false" aria-describedby="add-inst-auth-hint" disabled>
+            </div>
+            <p id="add-inst-auth-hint" class="mc-form-hint">启动后会自动弹出微软设备码，扫码登录即可，不用在这里填密码。</p>
+          </section>
+
+          <section class="mc-subpanel mc-form-section" aria-labelledby="add-inst-mode-title">
+            <h3 id="add-inst-mode-title" class="mc-panel-title">运行模式与安全设置</h3>
+            <select id="add-inst-mode" name="mode" hidden>
+              <option value="afk" selected>纯净挂机（AFK）</option>
+              <option value="gtnh_interactive">GTNH 交互</option>
+            </select>
+            <div class="mc-mode-cards" role="group" aria-label="运行模式" data-add-choice="add-inst-mode">
+              <button class="mc-btn mc-mode-card" type="button" value="afk" aria-pressed="true">
+                <strong>纯净挂机（AFK）</strong>
+                <span>极低内存 · 自动重连 / 心跳 / 方块保活，随时不断线切换</span>
+              </button>
+              <button class="mc-btn mc-mode-card" type="button" value="gtnh_interactive" aria-pressed="false" aria-controls="group-add-inst-vending-coords">
+                <strong>GTNH 交互</strong>
+                <span>完整背包 / 任务书与 2D 画布 / 售货机自动抢购</span>
+              </button>
+            </div>
+            <fieldset id="group-add-inst-vending-coords" class="mc-vending-coords hidden" aria-describedby="add-inst-vending-hint" hidden disabled>
+              <legend>售货机坐标（可选）</legend>
+              <p id="add-inst-vending-hint" class="mc-form-note">留空也没关系，进服后站在售货机前点「就近找售货机」就能自动定位。</p>
+              <div class="mc-coordinate-row">
+                <div class="mc-field">
+                  <label for="add-inst-vm-dim">维度</label>
+                  <input id="add-inst-vm-dim" class="mc-input" type="number" name="vm_dim" value="0">
+                </div>
+                <div class="mc-field">
+                  <label for="add-inst-vm-x">X</label>
+                  <input id="add-inst-vm-x" class="mc-input" type="number" name="vm_x">
+                </div>
+                <div class="mc-field">
+                  <label for="add-inst-vm-y">Y</label>
+                  <input id="add-inst-vm-y" class="mc-input" type="number" name="vm_y">
+                </div>
+                <div class="mc-field">
+                  <label for="add-inst-vm-z">Z</label>
+                  <input id="add-inst-vm-z" class="mc-input" type="number" name="vm_z">
+                </div>
+              </div>
+            </fieldset>
+            <div class="mc-security-row">
+              <div class="mc-field">
+                <label for="add-inst-pin">实例操作 PIN（可选）</label>
+                <input id="add-inst-pin" class="mc-input" type="password" name="pin" placeholder="4–16 位，保护启停与敏感操作" minlength="4" maxlength="16" autocomplete="new-password">
+              </div>
+              <label class="mc-field mc-startup-toggle" for="add-inst-autostart">
+                <input id="add-inst-autostart" class="mc-checkbox" type="checkbox" name="autostart">
+                <span>创建完直接启动</span>
+              </label>
+            </div>
+          </section>
+        </div>
+        <footer class="mc-modal-footer">
+          <p id="add-instance-error" class="mc-form-error" role="alert"></p>
+          <div class="mc-modal-actions">
+            <button id="btn-cancel-add-instance" class="mc-btn" type="button">取消</button>
+            <button id="btn-submit-add-instance" class="mc-btn mc-btn-primary" type="submit">创建实例</button>
+          </div>
+        </footer>
+      </form>
+    </section>
+  </div>
+
+  <div id="pin-unlock-modal" class="mc-modal-backdrop hidden">
+    <section class="mc-modal" role="dialog" aria-modal="true" aria-labelledby="pin-unlock-title">
+      <header class="mc-panel-header">
+        <h2 id="pin-unlock-title" class="mc-panel-title">解锁实例</h2>
+      </header>
+      <div class="mc-field">
+        <label for="pin-unlock-input">实例 PIN</label>
+        <input id="pin-unlock-input" class="mc-input" type="password" autocomplete="off" aria-describedby="pin-unlock-error">
+      </div>
+      <p id="pin-unlock-error" role="alert"></p>
+      <footer class="mc-stat-strip">
+        <button id="btn-cancel-pin-unlock" class="mc-btn" type="button">取消</button>
+        <button id="btn-confirm-pin-unlock" class="mc-btn mc-btn-gold" type="button">解锁</button>
+      </footer>
+    </section>
+  </div>
+
+  <div id="ms-auth-modal" class="mc-modal-backdrop hidden">
+    <section class="mc-modal" role="dialog" aria-modal="true" aria-labelledby="ms-auth-title">
+      <header class="mc-panel-header">
+        <h2 id="ms-auth-title" class="mc-panel-title">Microsoft 设备登录</h2>
+        <button id="btn-close-ms-auth" class="mc-btn mc-btn-sm" type="button">关闭</button>
+      </header>
+      <p>复制设备码，然后前往 Microsoft 输入该代码。</p>
+      <div class="mc-stat-strip">
+        <code id="ms-auth-code">—</code>
+        <button id="btn-copy-ms-code" class="mc-btn mc-btn-sm" type="button">复制设备码</button>
+        <a id="ms-auth-link" class="mc-btn mc-btn-diamond" href="https://www.microsoft.com/link" target="_blank" rel="noopener noreferrer">打开 Microsoft 登录</a>
+      </div>
+      <p id="ms-auth-status" role="status"></p>
+    </section>
+  </div>
+
+  <div id="confirm-modal" class="mc-modal-backdrop hidden">
+    <section class="mc-modal" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-message">
+      <header class="mc-panel-header">
+        <h2 id="confirm-title" class="mc-panel-title">确认操作</h2>
+      </header>
+      <p id="confirm-message"></p>
+      <footer class="mc-stat-strip">
+        <button id="btn-cancel-confirm" class="mc-btn" type="button">取消</button>
+        <button id="btn-ok-confirm" class="mc-btn mc-btn-danger" type="button">确认</button>
+      </footer>
+    </section>
+  </div>
+
+  <div id="mc-tooltip" class="mc-tooltip hidden" role="tooltip"></div>
+  <div id="toast-stack" class="mc-toast-stack" aria-live="polite"></div>
+</body>
+</html>

@@ -1,0 +1,25 @@
+[Unit]
+Description=GTNH Pure-Python Web Panel Service
+After=network.target
+
+[Service]
+Type=simple
+User=mcc
+Group=mcc
+WorkingDirectory=/opt/mcc
+ExecStart=/usr/bin/python3 -m mcc_web.main --host 127.0.0.1 --port 8088 --data-dir /opt/mcc
+Restart=always
+RestartSec=5s
+Environment=PYTHONPATH=/opt/mcc
+EnvironmentFile=-/etc/mcc-web/env
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/mcc
+UMask=0077
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
