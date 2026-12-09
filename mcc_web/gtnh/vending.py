@@ -93,6 +93,23 @@ _TRADE_REQUEST = "vendingmachine:traderequest_sync"
 _COIN_DEPOSIT = "vendingmachine:coin_deposit"
 _RESET_VMUSER = "vendingmachine:reset_vmuser"
 _AUTO_BUY_TIMEOUT = 5.0
+
+
+async def _await_future_with_timeout(waiter: asyncio.Future[bool], timeout: float) -> bool:
+    """Await a Future with a timeout while preserving task cancellation on Python 3.10/3.11."""
+    loop = asyncio.get_running_loop()
+
+    def _on_timeout() -> None:
+        if not waiter.done():
+            waiter.set_exception(asyncio.TimeoutError())
+
+    handle = loop.call_later(timeout, _on_timeout)
+    try:
+        return await waiter
+    finally:
+        handle.cancel()
+        if waiter.done() and not waiter.cancelled():
+            waiter.exception()
 _OUTPUT_FLUSH_THRESHOLD = 60
 
 DEFAULT_AUTO_BUY_CONFIG = {
@@ -946,7 +963,7 @@ class VendingManager:
                     self._session_coords["x"], self._session_coords["y"], self._session_coords["z"],
                     direction=direction,
                 )
-                if await asyncio.wait_for(waiter, timeout):
+                if await _await_future_with_timeout(waiter, timeout):
                     await asyncio.sleep(0.15)
             except asyncio.TimeoutError:
                 return {"ok": False, "error": "Timed out waiting for vending machine GUI"}
@@ -1018,7 +1035,7 @@ class VendingManager:
                 try:
                     direction = _face_toward_player(bx, by, bz, px, eye_y, pz)
                     await self.client.right_click_block(bx, by, bz, direction=direction)
-                    opened = await asyncio.wait_for(waiter, probe_timeout)
+                    opened = await _await_future_with_timeout(waiter, probe_timeout)
                 except asyncio.TimeoutError:
                     opened = False
                 finally:
@@ -1317,7 +1334,7 @@ class VendingManager:
         confirmed = False
         try:
             await self._send_vm_packet(_TRADE_REQUEST, payload)
-            confirmed = await asyncio.wait_for(waiter, timeout)
+            confirmed = await _await_future_with_timeout(waiter, timeout)
             if not confirmed:
                 raise RuntimeError("Vending machine session closed")
         except asyncio.TimeoutError:

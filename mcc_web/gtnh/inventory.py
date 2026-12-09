@@ -29,6 +29,23 @@ _HOTBAR_SIZE = 9
 _MAX_ACTION_ID = 32767
 
 
+async def _await_future_with_timeout(waiter: asyncio.Future[bool], timeout: float) -> bool:
+    """Await a Future with a timeout while preserving task cancellation on Python 3.10/3.11."""
+    loop = asyncio.get_running_loop()
+
+    def _on_timeout() -> None:
+        if not waiter.done():
+            waiter.set_exception(asyncio.TimeoutError())
+
+    handle = loop.call_later(timeout, _on_timeout)
+    try:
+        return await waiter
+    finally:
+        handle.cancel()
+        if waiter.done() and not waiter.cancelled():
+            waiter.exception()
+
+
 class InventoryManager:
     def __init__(self, catalog: ItemCatalog | None = None) -> None:
         self.player_slots: list[ItemStack | None] = [None] * _PLAYER_SLOT_COUNT
@@ -265,7 +282,7 @@ class InventoryManager:
             if not wait_confirm:
                 return {**result, "ok": True, "accepted": None}
             try:
-                accepted = await asyncio.wait_for(confirmation, timeout)
+                accepted = await _await_future_with_timeout(confirmation, timeout)
             except asyncio.TimeoutError:
                 return {**result, "ok": False, "accepted": None, "error": "Transaction timed out"}
 
