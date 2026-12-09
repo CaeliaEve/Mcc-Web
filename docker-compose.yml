@@ -1,0 +1,32 @@
+services:
+  mcc-web:
+    image: ghcr.io/caeliaeve/mcc-web:latest
+    # 本地开发构建镜像时可取消下方注释：
+    # build: .
+    container_name: mcc-web
+    restart: unless-stopped
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      # 默认仅监听本机回环（推荐配合 Nginx / Caddy HTTPS 反代使用）；
+      # 若仅在受信任局域网直接访问，可改为 "8088:8088"
+      - "127.0.0.1:8088:8088"
+    environment:
+      # 首次启动时生效；留空则自动生成一次性随机密码并输出到 docker compose logs
+      MCC_INITIAL_PASSWORD: ${MCC_INITIAL_PASSWORD:-}
+      # 反向代理场景下按需配置受信任代理 IP / CIDR（默认 127.0.0.1,::1）
+      MCC_TRUSTED_PROXIES: ${MCC_TRUSTED_PROXIES:-127.0.0.1,::1}
+      # 可选：为新建实例预填默认服务器或外置皮肤站地址
+      # MCC_DEFAULT_SERVER: mc.example.com:25565
+      # MCC_DEFAULT_AUTH_URL: https://skin.example.com/api/yggdrasil
+      # 可选：挂载离线 GTNH 物品库与图标时取消下方注释
+      # MCC_GTNH_CATALOG_DB: /gtnh_data/gtnh_catalog.db
+      # MCC_GTNH_ICONS_TAR: /gtnh_data/icons.tar
+    volumes:
+      - mcc-data:/data
+      # 可选：只读挂载本地生成的离线 GTNH 物品库目录
+      # - ./gtnh_data:/gtnh_data:ro
+
+volumes:
+  mcc-data:

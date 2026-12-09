@@ -1,6 +1,7 @@
 # Mcc-Web
 
 [![CI](https://github.com/CaeliaEve/Mcc-Web/actions/workflows/ci.yml/badge.svg)](https://github.com/CaeliaEve/Mcc-Web/actions/workflows/ci.yml)
+[![Docker](https://github.com/CaeliaEve/Mcc-Web/actions/workflows/docker.yml/badge.svg)](https://github.com/CaeliaEve/Mcc-Web/actions/workflows/docker.yml)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB.svg)](pyproject.toml)
 
@@ -121,6 +122,52 @@ python scripts/build_gtnh_catalog.py \
 
 ---
 
+## Docker 部署（推荐）
+
+官方多架构镜像（`linux/amd64` / `linux/arm64`）由 GitHub Actions 自动构建并发布至 **GHCR**：`ghcr.io/caeliaeve/mcc-web:latest`。容器默认以非特权用户 `mcc`（`UID 1000`）运行，内置 `/healthz` 健康检查与 `SIGTERM` 优雅停机。
+
+### 使用 Docker Compose（开箱即用）
+
+```sh
+# 1. 下载 docker-compose.yml（或直接克隆本仓库）
+curl -fsSLO https://raw.githubusercontent.com/CaeliaEve/Mcc-Web/main/docker-compose.yml
+
+# 2. 启动（可选通过环境变量指定初始密码，留空将自动生成一次性随机密码）
+MCC_INITIAL_PASSWORD="replace-with-a-strong-password" docker compose up -d
+
+# 3. 查看日志（若未设置 MCC_INITIAL_PASSWORD，可在此获取随机初始密码）
+docker compose logs -f mcc-web
+```
+
+启动后访问 `http://127.0.0.1:8088`（公网环境建议保持 `127.0.0.1:8088:8088` 并前置 Nginx / Caddy HTTPS 反向代理）。
+
+### 单行 `docker run`
+
+```sh
+docker run -d \
+  --name mcc-web \
+  --restart unless-stopped \
+  --init \
+  --security-opt no-new-privileges:true \
+  -p 127.0.0.1:8088:8088 \
+  -v mcc-data:/data \
+  -e MCC_INITIAL_PASSWORD="replace-with-a-strong-password" \
+  ghcr.io/caeliaeve/mcc-web:latest
+```
+
+### 挂载离线 GTNH 物品库与更新镜像
+
+- **挂载物品库与图标**：在 `docker-compose.yml` 中取消 `- ./gtnh_data:/gtnh_data:ro` 以及 `MCC_GTNH_CATALOG_DB` / `MCC_GTNH_ICONS_TAR` 注释，重启容器即可生效。
+- **更新至最新版**：
+
+```sh
+docker compose pull && docker compose up -d
+```
+
+- **本地自建镜像**：取消 `docker-compose.yml` 中的 `build: .` 注释，执行 `docker compose up -d --build`。
+
+---
+
 ## 生产环境公网部署（systemd + Nginx HTTPS）
 
 目标 Linux 服务器需要：`systemd`、Nginx（使用 `sites-available` 与 `sites-enabled`）、OpenSSL、Python 3.10+ 以及满足版本要求的 `aiohttp>=3.9`、`cryptography>=42.0`。
@@ -167,7 +214,9 @@ Mcc-Web/
 │   └── static/              # 双主题像素风 Web UI（HTML / CSS / JS）
 ├── scripts/                 # NeoNEI-Exporter 离线物品库构建脚本
 ├── deploy/                  # systemd 服务模板与 SSH + Nginx HTTPS 部署脚本
-└── tests/                   # 后端协议、API、前端契约与部署单元测试
+├── Dockerfile               # 多阶段非 root 容器镜像构建定义
+├── docker-compose.yml       # 开箱即用 Docker Compose 编排配置
+└── tests/                   # 后端协议、API、前端契约与部署/容器单元测试
 ```
 
 运行全量测试与前端语法检查（无需真实 Minecraft 服务器或外网凭据）：

@@ -1,0 +1,161 @@
+name: Docker
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  smoke-test:
+    name: Build & Smoke Test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build local test image (linux/amd64)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: mcc-web:smoke
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Run container smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+          cleanup() {
+            docker rm -f mcc-smoke >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          docker run -d \
+            --name mcc-smoke \
+            --init \
+            --security-opt no-new-privileges:true \
+            --health-interval=2s \
+            --health-start-period=1s \
+            -p 127.0.0.1:18088:8088 \
+            -e MCC_INITIAL_PASSWORD=ci-smoke-password \
+            mcc-web:smoke
+
+          uid="$(docker exec mcc-smoke id -u)"
+          if [ "$uid" != "1000" ]; then
+            echo "Expected container UID 1000, got: $uid" >&2
+            docker logs mcc-smoke || true
+            exit 1
+          fi
+
+          healthy=0
+          for _ in $(seq 1 30); do
+            status="$(docker inspect --format '{{.State.Health.Status}}' mcc-smoke)"
+            if [ "$status" = "healthy" ]; then
+              healthy=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$healthy" != "1" ]; then
+            echo "Container did not become healthy (status: ${status:-unknown})" >&2
+            docker logs mcc-smoke || true
+            exit 1
+          fi
+
+          python3 - <<'PY'
+          import json
+          import urllib.error
+          import urllib.request
+
+          with urllib.request.urlopen("http://127.0.0.1:18088/healthz", timeout=5) as resp:
+              assert resp.status == 200, resp.status
+              assert resp.headers.get("Cache-Control") == "no-store"
+              assert json.loads(resp.read().decode("utf-8")) == {"status": "ok"}
+
+          with urllib.request.urlopen("http://127.0.0.1:18088/", timeout=5) as resp:
+              assert resp.status == 200, resp.status
+              body = resp.read().decode("utf-8")
+              assert 'id="console-box"' in body
+
+          try:
+              urllib.request.urlopen("http://127.0.0.1:18088/api/status", timeout=5)
+          except urllib.error.HTTPError as exc:
+              assert exc.code == 401, exc.code
+          else:
+              raise AssertionError("Expected HTTP 401 for unauthenticated /api/status")
+          print("HTTP smoke checks passed.")
+          PY
+
+          docker stop -t 10 mcc-smoke >/dev/null
+          exit_code="$(docker inspect --format '{{.State.ExitCode}}' mcc-smoke)"
+          if [ "$exit_code" != "0" ]; then
+            echo "Expected graceful exit code 0 on SIGTERM, got: $exit_code" >&2
+            docker logs mcc-smoke || true
+            exit 1
+          fi
+
+  publish:
+    name: Publish Multi-Arch Image to GHCR
+    needs: smoke-test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,prefix=sha-
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+
+      - name: Build and push multi-arch image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: false
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

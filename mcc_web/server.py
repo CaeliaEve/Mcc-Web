@@ -1375,6 +1375,9 @@ def create_app(
 
         return ws
 
+    async def handle_healthz(request: web.Request) -> web.Response:
+        return web.json_response({"status": "ok"}, headers={"Cache-Control": "no-store"})
+
     async def handle_index(request: web.Request) -> web.StreamResponse:
         static_dir = os.path.join(os.path.dirname(__file__), "static")
         index_file = os.path.join(static_dir, "index.html")
@@ -1389,6 +1392,7 @@ def create_app(
         )
 
     # Routes registration
+    app.router.add_get("/healthz", handle_healthz)
     app.router.add_get("/", handle_index)
     app.router.add_post("/api/auth", handle_auth)
     app.router.add_get("/api/auth/check", handle_auth_check)

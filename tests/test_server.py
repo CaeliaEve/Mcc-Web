@@ -654,6 +654,12 @@ class TestWebServer(AioHTTPTestCase):
                 self.assertIn("no-store", resp.headers.get("Cache-Control", ""))
                 self.assertEqual(await resp.text(), test_html)
 
+    async def test_healthz_endpoint_is_unauthenticated_and_minimal(self):
+        async with self.client.get("/healthz") as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.headers.get("Cache-Control"), "no-store")
+            self.assertEqual(await resp.json(), {"status": "ok"})
+
 
 class TestFailureLimiter(unittest.IsolatedAsyncioTestCase):
     async def test_sweep_frees_capacity_for_new_clients(self):
