@@ -58,7 +58,9 @@ from .protocol import (
     PLAY_S2C_CLOSE_WINDOW,
     PLAY_S2C_CONFIRM_TRANSACTION,
     PLAY_S2C_CUSTOM_PAYLOAD,
+    PLAY_S2C_DESTROY_ENTITIES,
     PLAY_S2C_DISCONNECT,
+    PLAY_S2C_ENTITY_TELEPORT,
     PLAY_S2C_HELD_ITEM_CHANGE,
     PLAY_S2C_JOIN_GAME,
     PLAY_S2C_KEEP_ALIVE,
@@ -68,6 +70,7 @@ from .protocol import (
     PLAY_S2C_RESPAWN,
     PLAY_S2C_SET_EXPERIENCE,
     PLAY_S2C_SET_SLOT,
+    PLAY_S2C_SPAWN_PLAYER,
     PLAY_S2C_TIME_UPDATE,
     PLAY_S2C_UPDATE_HEALTH,
     PLAY_S2C_WINDOW_ITEMS,
@@ -96,8 +99,10 @@ from .protocol import (
     parse_chat,
     parse_close_window,
     parse_confirm_transaction,
+    parse_destroy_entities,
     parse_disconnect,
     parse_encryption_request,
+    parse_entity_teleport,
     parse_fml_handshake,
     parse_held_item_change,
     parse_join_game,
@@ -110,6 +115,7 @@ from .protocol import (
     parse_respawn,
     parse_set_experience,
     parse_set_slot,
+    parse_spawn_player,
     parse_time_update,
     parse_update_health,
     parse_window_items_tolerant,
@@ -134,6 +140,10 @@ _CLOSE_STREAM_TIMEOUT = 0.8
 _AFK_STOP_TIMEOUT = 0.8
 _DISCONNECT_HOOK_TIMEOUT = 1.0
 _MAX_ONLINE_PLAYERS = 256
+_MAX_DEATH_HISTORY = 20
+_MAX_NEARBY_PLAYERS = 64
+_NEARBY_ALERT_COOLDOWN = 60.0
+_MAX_NEARBY_ALERT_CACHE = 256
 _TPS_WINDOW_SIZE = 15
 _TELEMETRY_EMIT_INTERVAL = 1.0
 _UI_COALESCE_DELAY = 0.03
@@ -157,6 +167,9 @@ HANDLED_PLAY_PACKET_IDS: frozenset[int] = frozenset({
     PLAY_S2C_RESPAWN,
     PLAY_S2C_PLAYER_POS_LOOK,
     PLAY_S2C_HELD_ITEM_CHANGE,
+    PLAY_S2C_SPAWN_PLAYER,
+    PLAY_S2C_DESTROY_ENTITIES,
+    PLAY_S2C_ENTITY_TELEPORT,
     PLAY_S2C_SET_EXPERIENCE,
     PLAY_S2C_OPEN_WINDOW,
     PLAY_S2C_CLOSE_WINDOW,
@@ -831,6 +844,8 @@ class GtnhClient:
 
         self._health: float | None = None
         self._max_health: float = 20.0
+        self._is_dead: bool = False
+        self._death_history: deque[dict[str, Any]] = deque(maxlen=_MAX_DEATH_HISTORY)
         self._food: int | None = None
         self._saturation: float | None = None
         self._xp_level: int = 0
@@ -842,6 +857,9 @@ class GtnhClient:
         self._estimated_tps: float | None = None
         self._online_players: dict[str, int] = {}
         self._self_ping: int | None = None
+        self._nearby_players: dict[int, dict[str, Any]] = {}
+        self._nearby_alert_ts: dict[str, float] = {}
+        self._nearby_alert_cooldown: float = _NEARBY_ALERT_COOLDOWN
         self._last_telemetry_emit: float = 0.0
         self._telemetry_emit_interval: float = _TELEMETRY_EMIT_INTERVAL
         self._low_health_disconnect_requested: bool = False
@@ -977,6 +995,79 @@ class GtnhClient:
             "z": math.floor(pz),
         }
 
+    def _self_feet_xyz(self) -> tuple[float, float, float] | None:
+        if not self._pos_synced:
+            return None
+        px, py, pz = self.position
+        if not (math.isfinite(px) and math.isfinite(py) and math.isfinite(pz)):
+            return None
+        if self._raw_eye_y is not None and abs(py - self._raw_eye_y) < 1e-9:
+            py = py - 1.62
+        return px, py, pz
+
+    def _synced_feet_coords(self) -> tuple[int, int, int] | None:
+        if not self._pos_synced:
+            return None
+        px, py, pz = self.position
+        if not (math.isfinite(px) and math.isfinite(py) and math.isfinite(pz)):
+            return None
+        if self._raw_eye_y is not None and abs(py - self._raw_eye_y) < 1e-9:
+            feet_y = math.floor(py - 1.62 + 1e-6)
+        else:
+            feet_y = math.floor(py)
+        return math.floor(px), feet_y, math.floor(pz)
+
+    def _distance_to(self, x: float, y: float, z: float) -> float | None:
+        self_xyz = self._self_feet_xyz()
+        if self_xyz is None or not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
+            return None
+        sx, sy, sz = self_xyz
+        return round(math.sqrt((x - sx) ** 2 + (y - sy) ** 2 + (z - sz) ** 2), 2)
+
+    def _record_death(self, *, auto_respawn: bool = False) -> dict[str, Any]:
+        dim = int(self.dimension)
+        coords = self._synced_feet_coords()
+        dx, dy, dz = coords if coords is not None else (None, None, None)
+        entry: dict[str, Any] = {
+            "dim": dim,
+            "x": dx,
+            "y": dy,
+            "z": dz,
+            "timestamp": time.time(),
+            "auto_respawn": bool(auto_respawn),
+        }
+        self._death_history.append(entry)
+        if coords is not None and self.waypoints is not None:
+            with suppress(Exception):
+                self.waypoints.add_waypoint(
+                    label=f"Death ({dx}, {dy}, {dz})",
+                    x=dx,
+                    y=dy,
+                    z=dz,
+                    dim=dim,
+                    category="death",
+                )
+        return dict(entry)
+
+    def _nearby_players_snapshot(self) -> list[dict[str, Any]]:
+        if not self._nearby_players:
+            return []
+        rows: list[dict[str, Any]] = []
+        for entry in self._nearby_players.values():
+            dist = self._distance_to(entry["x"], entry["y"], entry["z"])
+            rows.append({
+                **entry,
+                "distance": dist,
+            })
+        rows.sort(
+            key=lambda item: (
+                item["distance"] is None,
+                item["distance"] if item["distance"] is not None else 0.0,
+                item["entity_id"],
+            )
+        )
+        return rows
+
     def known_mod_list(self) -> dict[str, str]:
         if self.server_mods:
             return dict(self.server_mods)
@@ -991,9 +1082,10 @@ class GtnhClient:
 
     @property
     def is_dead(self) -> bool:
-        return self._health is not None and self._health <= 0.0
+        return self._is_dead or (self._health is not None and self._health <= 0.0)
 
     def _telemetry_summary(self) -> dict[str, Any]:
+        last_death = dict(self._death_history[-1]) if self._death_history else None
         return {
             "health": self._health,
             "max_health": self._max_health,
@@ -1003,9 +1095,12 @@ class GtnhClient:
             "xp_progress": self._xp_progress,
             "total_xp": self._total_xp,
             "is_dead": self.is_dead,
+            "death_count": len(self._death_history),
+            "last_death": last_death,
             "estimated_tps": self._estimated_tps,
             "online_count": len(self._online_players),
             "self_ping": self._self_ping,
+            "nearby_player_count": len(self._nearby_players),
             "known_seed": self.known_seed,
         }
 
@@ -1015,6 +1110,8 @@ class GtnhClient:
             "world_age": self._world_age,
             "time_of_day": self._time_of_day,
             "online_players": dict(self._online_players),
+            "death_history": [dict(item) for item in reversed(self._death_history)],
+            "nearby_players": self._nearby_players_snapshot(),
         }
 
     def _has_telemetry_data(self) -> bool:
@@ -1029,12 +1126,14 @@ class GtnhClient:
             or self._estimated_tps is not None
             or bool(self._online_players)
             or self._self_ping is not None
+            or bool(self._nearby_players)
         )
 
     def _reset_telemetry(self, *, emit: bool = False) -> None:
         had_data = self._has_telemetry_data()
         self._health = None
         self._max_health = 20.0
+        self._is_dead = False
         self._food = None
         self._saturation = None
         self._xp_level = 0
@@ -1046,6 +1145,8 @@ class GtnhClient:
         self._estimated_tps = None
         self._online_players.clear()
         self._self_ping = None
+        self._nearby_players.clear()
+        self._nearby_alert_ts.clear()
         self._last_telemetry_emit = 0.0
         self._low_health_disconnect_requested = False
         if emit and had_data:
@@ -1084,14 +1185,23 @@ class GtnhClient:
         if not math.isfinite(health):
             return False
         prev_health = self._health
-        prev_dead = self.is_dead
+        prev_dead = self._is_dead
         self._health = max(0.0, float(health))
         self._food = max(0, min(20, int(food)))
         self._saturation = max(0.0, float(saturation)) if math.isfinite(saturation) else 0.0
+        now_dead = self._health <= 0.0
+        death_entry: dict[str, Any] | None = None
+        if now_dead and not prev_dead:
+            self._is_dead = True
+            guard = self.afk.config["low_health_guard"]
+            will_respawn = bool(guard["enabled"] and guard["auto_respawn"])
+            death_entry = self._record_death(auto_respawn=will_respawn)
+        elif not now_dead:
+            self._is_dead = False
         hp_changed = (
             prev_health is None
             or abs(self._health - prev_health) > 1e-6
-            or self.is_dead != prev_dead
+            or self._is_dead != prev_dead
         )
         self._emit_telemetry(force=hp_changed)
         should_disconnect = await self.afk.on_health_update(
@@ -1099,6 +1209,7 @@ class GtnhClient:
             max_health=self._max_health,
             food=self._food,
             prev_health=prev_health,
+            death_entry=death_entry,
         )
         if should_disconnect:
             self._low_health_disconnect_requested = True
@@ -1439,6 +1550,9 @@ class GtnhClient:
             self.release_shared_data()
             self.server_mods.clear()
             self.known_seed = None
+            self._death_history.clear()
+            self._nearby_players.clear()
+            self._nearby_alert_ts.clear()
             self.inventory.item_registry = {}
             quests = getattr(self, "quests", None)
             if quests is not None and hasattr(quests, "_reset"):
@@ -2131,6 +2245,15 @@ class GtnhClient:
         if packet_id == PLAY_S2C_PLAYER_LIST_ITEM:
             self._on_play_player_list_item(packet_id, payload)
             return True, fml_state
+        if packet_id == PLAY_S2C_SPAWN_PLAYER:
+            self._on_play_spawn_player(packet_id, payload)
+            return True, fml_state
+        if packet_id == PLAY_S2C_DESTROY_ENTITIES:
+            self._on_play_destroy_entities(packet_id, payload)
+            return True, fml_state
+        if packet_id == PLAY_S2C_ENTITY_TELEPORT:
+            self._on_play_entity_teleport(packet_id, payload)
+            return True, fml_state
         if packet_id == PLAY_S2C_JOIN_GAME:
             self._on_play_join_game(payload)
             return True, fml_state
@@ -2146,6 +2269,7 @@ class GtnhClient:
         game = parse_join_game(payload)
         self._retry_count = 0
         self._kicked_no_relog = False
+        self._nearby_players.clear()
         self.entity_id = int(game["entity_id"])
         dim = int(game["dimension"])
         if (
@@ -2168,6 +2292,9 @@ class GtnhClient:
     async def _on_play_respawn(self, payload: bytes) -> None:
         self._pos_synced = False
         self._raw_eye_y = None
+        self._is_dead = False
+        self.afk._death_alerted = False
+        self._nearby_players.clear()
         self._tps_samples.clear()
         self._estimated_tps = None
         self._reset_container_session(emit=True)
@@ -2222,6 +2349,115 @@ class GtnhClient:
                 bool(entry["online"]),
                 int(entry["ping"]),
             )
+
+    def _is_self_entity(self, entity_id: int, name: str, uuid: str) -> bool:
+        if self.entity_id is not None and entity_id == self.entity_id:
+            return True
+        clean_name = name.strip()
+        plain_name = _MC_STRIP_RE.sub("", clean_name).strip()
+        self_fold = self.player.casefold()
+        if (clean_name and clean_name.casefold() == self_fold) or (
+            plain_name and plain_name.casefold() == self_fold
+        ):
+            return True
+        if self.player_uuid and uuid:
+            if uuid.replace("-", "").lower() == self.player_uuid.replace("-", "").lower():
+                return True
+        return False
+
+    def _on_play_spawn_player(self, packet_id: int, payload: bytes) -> None:
+        try:
+            spawned = parse_spawn_player(payload)
+        except (ValueError, struct.error, IndexError) as error:
+            self._record_malformed_packet(packet_id, payload, error)
+            return
+        entity_id = int(spawned["entity_id"])
+        uuid = str(spawned["uuid"]).strip()
+        raw_name = str(spawned["name"]).strip()
+        clean_name = _MC_STRIP_RE.sub("", raw_name).strip() or raw_name
+        if not clean_name and not uuid:
+            return
+        if self._is_self_entity(entity_id, raw_name, uuid):
+            return
+        x = float(spawned["x"])
+        y = float(spawned["y"])
+        z = float(spawned["z"])
+        if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
+            return
+        was_present = entity_id in self._nearby_players
+        if not was_present and len(self._nearby_players) >= _MAX_NEARBY_PLAYERS:
+            return
+        now_wall = time.time()
+        prev = self._nearby_players.get(entity_id)
+        first_seen_at = prev["first_seen_at"] if prev is not None else now_wall
+        dist = self._distance_to(x, y, z)
+        self._nearby_players[entity_id] = {
+            "entity_id": entity_id,
+            "uuid": uuid,
+            "name": clean_name,
+            "x": x,
+            "y": y,
+            "z": z,
+            "distance": dist,
+            "first_seen_at": first_seen_at,
+            "last_seen_at": now_wall,
+        }
+        if not was_present:
+            alert_key = (clean_name or uuid).casefold()
+            now_mono = time.monotonic()
+            last_alert = self._nearby_alert_ts.get(alert_key)
+            if last_alert is None or (now_mono - last_alert) >= self._nearby_alert_cooldown:
+                if alert_key not in self._nearby_alert_ts and len(self._nearby_alert_ts) >= _MAX_NEARBY_ALERT_CACHE:
+                    oldest_key = min(self._nearby_alert_ts, key=self._nearby_alert_ts.__getitem__)
+                    self._nearby_alert_ts.pop(oldest_key, None)
+                self._nearby_alert_ts[alert_key] = now_mono
+                self.emit_event(
+                    "nearby_player",
+                    {
+                        "player": clean_name,
+                        "uuid": uuid,
+                        "dim": int(self.dimension),
+                        "x": math.floor(x),
+                        "y": math.floor(y),
+                        "z": math.floor(z),
+                        "distance": dist,
+                    },
+                )
+        self._emit_telemetry(force=False)
+
+    def _on_play_destroy_entities(self, packet_id: int, payload: bytes) -> None:
+        try:
+            entity_ids = parse_destroy_entities(payload)
+        except (ValueError, struct.error, IndexError) as error:
+            self._record_malformed_packet(packet_id, payload, error)
+            return
+        removed = False
+        for eid in entity_ids:
+            if self._nearby_players.pop(eid, None) is not None:
+                removed = True
+        if removed:
+            self._emit_telemetry(force=False)
+
+    def _on_play_entity_teleport(self, packet_id: int, payload: bytes) -> None:
+        try:
+            tp = parse_entity_teleport(payload)
+        except (ValueError, struct.error, IndexError) as error:
+            self._record_malformed_packet(packet_id, payload, error)
+            return
+        entry = self._nearby_players.get(int(tp["entity_id"]))
+        if entry is None:
+            return
+        x = float(tp["x"])
+        y = float(tp["y"])
+        z = float(tp["z"])
+        if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
+            return
+        entry["x"] = x
+        entry["y"] = y
+        entry["z"] = z
+        entry["distance"] = self._distance_to(x, y, z)
+        entry["last_seen_at"] = time.time()
+        self._emit_telemetry(force=False)
 
     def _maybe_extract_seed(self, plain_text: str) -> None:
         match = self._SEED_RECEIPT_RE.match(plain_text.strip())

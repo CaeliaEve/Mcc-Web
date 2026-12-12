@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import sys
+import time
 import zlib
 from collections.abc import Iterator
 from dataclasses import dataclass
 from itertools import groupby
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from .catalog import _nbt_display, _strip_mc_colors
@@ -288,13 +290,14 @@ class QuestManager:
     def _emit(self) -> None:
         self.client.emit_event("quests", self.summary())
 
-    def summary(self) -> dict:
-        return self._summary(self._claimable_ids())
+    def summary(self, *, now_ms: int | None = None) -> dict:
+        return self._summary(self._claimable_ids(), now_ms=now_ms)
 
     def _claimable_ids(self) -> set[str]:
         return {quest_id for quest_id, quest in self.quests.items() if self.can_claim(quest)}
 
-    def _summary(self, claimable: set[str]) -> dict:
+    def _summary(self, claimable: set[str], *, now_ms: int | None = None) -> dict:
+        current_ms = int(time.time() * 1000) if now_ms is None else int(now_ms)
         chapters = []
         for chapter_id in dict.fromkeys((*self.chapter_order, *self.chapters)):
             chapter = self.chapters.get(chapter_id)
@@ -309,11 +312,23 @@ class QuestManager:
                 "quest_count": len(quest_ids),
                 "claimable_count": sum(quest_id in claimable for quest_id in quest_ids),
             })
+        cooldown_count = 0
+        next_ready_in: int | None = None
+        for quest in self.quests.values():
+            if quest.repeat_time <= 0:
+                continue
+            cd = self.repeat_cooldown_info(quest, now_ms=current_ms)["repeat_cooldown_seconds"]
+            if cd is not None and cd > 0:
+                cooldown_count += 1
+                if next_ready_in is None or cd < next_ready_in:
+                    next_ready_in = cd
         return {
             "synced": self.synced,
             "free_slots": self.client.inventory.free_player_slots(),
             "total_quests": len(self.quests),
             "claimable_count": len(claimable),
+            "repeatable_cooldown_count": cooldown_count,
+            "next_repeat_ready_in": next_ready_in,
             "chapters": chapters,
             "sync_progress": self._assembler.progress,
         }
@@ -707,6 +722,41 @@ class QuestManager:
             return self._tasks_satisfied(quest)
         return True
 
+    def repeat_cooldown_info(
+        self, quest: _QuestConfig, *, now_ms: int | None = None,
+    ) -> dict[str, Any]:
+        repeat_ticks = int(quest.repeat_time)
+        if repeat_ticks < 0:
+            return {
+                "repeatable": False,
+                "repeat_time_ticks": repeat_ticks,
+                "repeat_interval_seconds": None,
+                "repeat_cooldown_seconds": None,
+                "next_claim_at": None,
+            }
+        current_ms = int(time.time() * 1000) if now_ms is None else int(now_ms)
+        interval_seconds = repeat_ticks // 20
+        completion = self._completion(self._progress(quest))
+        if (
+            repeat_ticks > 0
+            and self.is_claimed(quest)
+            and completion is not None
+            and completion.timestamp > 0
+        ):
+            ready_at_ms = completion.timestamp + repeat_ticks * 50
+            cooldown_seconds = max(0, math.ceil((ready_at_ms - current_ms) / 1000))
+            next_claim_at = int(ready_at_ms // 1000) if cooldown_seconds > 0 else None
+        else:
+            cooldown_seconds = 0
+            next_claim_at = None
+        return {
+            "repeatable": True,
+            "repeat_time_ticks": repeat_ticks,
+            "repeat_interval_seconds": interval_seconds,
+            "repeat_cooldown_seconds": cooldown_seconds,
+            "next_claim_at": next_claim_at,
+        }
+
     def _choice_selection(self, quest: _QuestConfig, reward: _Reward) -> int | None:
         selection = self.selected_choices.get((quest.id, reward.index))
         return selection if selection is not None and 0 <= selection < len(reward.items) else None
@@ -765,7 +815,9 @@ class QuestManager:
     def snapshot(
         self, *, chapter_id: str | None = None, only_claimable: bool = False, search: str = "",
         offset: int = 0, limit: int | None = None, preset: dict | None = None,
+        now_ms: int | None = None,
     ) -> dict:
+        current_ms = int(time.time() * 1000) if now_ms is None else int(now_ms)
         chapter_quest_ids: set[str] | None = None
         if chapter_id is not None:
             chapter_id = _resolve_id(self.chapters, chapter_id)
@@ -782,7 +834,7 @@ class QuestManager:
         matched_quests = len(matched_ids)
         returned_ids = matched_ids[offset:] if limit is None else matched_ids[offset:offset + limit]
 
-        summary = self._summary(claimable)
+        summary = self._summary(claimable, now_ms=current_ms)
         chapter_ids_by_quest: dict[str, list[str]] = {quest_id: [] for quest_id in returned_ids}
         for chapter_data in summary["chapters"]:
             current_id = chapter_data["id"]
@@ -813,6 +865,7 @@ class QuestManager:
                 "completed": self.is_completed(quest),
                 "claimed": self.is_claimed(quest),
                 "can_claim": quest_id in claimable,
+                **self.repeat_cooldown_info(quest, now_ms=current_ms),
                 "has_unselected_choice": self.has_unselected_choice(quest),
                 "estimated_slots": self._estimate_quest_slots(quest),
                 "rewards": [self._display_reward(quest, reward, preset=preset) for reward in quest.rewards],

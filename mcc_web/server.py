@@ -667,6 +667,7 @@ def create_app(
         "low_health",
         "player_died",
         "low_tps",
+        "nearby_player",
     })
 
     def bind_proc_broadcast(inst_id: str, pm: Any):
@@ -2300,8 +2301,10 @@ def create_app(
             snap = {
                 "health": None, "max_health": 20.0, "food": None, "saturation": None,
                 "xp_level": 0, "xp_progress": 0.0, "total_xp": 0, "is_dead": False,
+                "death_count": 0, "last_death": None, "death_history": [],
                 "estimated_tps": None, "world_age": None, "time_of_day": None,
                 "online_players": {}, "online_count": 0, "self_ping": None,
+                "nearby_player_count": 0, "nearby_players": [],
                 "known_seed": None,
             }
         return web.json_response(snap, headers={"Cache-Control": "no-store"})

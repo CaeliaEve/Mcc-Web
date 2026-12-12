@@ -504,6 +504,7 @@ def test_all_event_types_use_localized_webhook_payloads(delivery, monkeypatch, l
                 ("low_health", {"health": 4.5, "threshold": 6.0, "action": "disconnect"}),
                 ("player_died", {"health": 0.0, "auto_respawn": True, "reason": "Slain"}),
                 ("low_tps", {"tps": 11.2, "threshold": 15.0}),
+                ("nearby_player", {"player": "Alex", "dim": 0, "x": 120, "y": 64, "z": -80, "distance": 14.5}),
             ):
                 manager.handle_instance_event("one", "Survival", event, data)
             await asyncio.wait_for(manager._queue.join(), timeout=1)
@@ -516,7 +517,7 @@ def test_all_event_types_use_localized_webhook_payloads(delivery, monkeypatch, l
     assert [p["event"] for p in payloads] == [*VALID_EVENT_TYPES, "test"]
     assert [p["severity"] for p in payloads] == [
         "success", "warning", "error", "warning", "success", "error", "info", "warning", "info",
-        "warning", "error", "warning", "info",
+        "warning", "error", "warning", "warning", "info",
     ]
     assert [p["fields"] for p in payloads] == [
         {}, {"reason": "Server restart"}, {"reason": "No route", "attempts": 4},
@@ -526,6 +527,7 @@ def test_all_event_types_use_localized_webhook_payloads(delivery, monkeypatch, l
         {"health": 4.5, "threshold": 6.0, "action": "disconnect"},
         {"health": 0.0, "auto_respawn": True, "reason": "Slain"},
         {"tps": 11.2, "threshold": 15.0},
+        {"player": "Alex", "dim": 0, "x": 120, "y": 64, "z": -80, "distance": 14.5},
         {},
     ]
     for payload in payloads:

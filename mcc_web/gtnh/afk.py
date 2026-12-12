@@ -199,6 +199,7 @@ class AfkController:
         max_health: float = 20.0,
         food: int | None = None,
         prev_health: float | None = None,
+        death_entry: dict[str, Any] | None = None,
     ) -> bool:
         """Evaluate Low-HP safety guard and death/auto-respawn rules.
 
@@ -215,18 +216,36 @@ class AfkController:
             if not self._death_alerted:
                 self._death_alerted = True
                 will_respawn = enabled and auto_respawn
+                if death_entry is not None:
+                    death_dim = int(death_entry["dim"])
+                    death_x = death_entry["x"]
+                    death_y = death_entry["y"]
+                    death_z = death_entry["z"]
+                else:
+                    death_dim = int(self.client.dimension)
+                    coords = self.client._synced_feet_coords()
+                    death_x, death_y, death_z = coords if coords is not None else (None, None, None)
                 self.client.emit_event(
                     "player_died",
                     {
                         "health": health,
                         "max_health": max_health,
                         "food": food,
-                        "dimension": self.client.dimension,
+                        "dimension": death_dim,
+                        "dim": death_dim,
+                        "x": death_x,
+                        "y": death_y,
+                        "z": death_z,
                         "auto_respawn": will_respawn,
                         "reason": "Player health reached 0",
                     },
                 )
-                self.client._log(f"Player died (HP={health:.1f}, dim={self.client.dimension}).")
+                if death_x is not None and death_y is not None and death_z is not None:
+                    self.client._log(
+                        f"Player died (HP={health:.1f}, dim={death_dim}, pos=({death_x}, {death_y}, {death_z}))."
+                    )
+                else:
+                    self.client._log(f"Player died (HP={health:.1f}, dim={death_dim}).")
                 if will_respawn:
                     self.client._log("Low-HP guard auto-respawn enabled; sending respawn packet...")
                     with suppress(Exception):

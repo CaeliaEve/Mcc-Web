@@ -29,9 +29,10 @@ VALID_CHANNEL_TYPES = ("discord", "telegram", "webhook")
 VALID_EVENT_TYPES = (
     "online", "offline", "relog_exhausted", "ms_auth_code", "vending_autobuy",
     "vending_error", "quest_claimable", "block_keeper_error", "chat_keyword",
-    "low_health", "player_died", "low_tps",
+    "low_health", "player_died", "low_tps", "nearby_player",
 )
-DEFAULT_EVENTS = list(VALID_EVENT_TYPES[1:])
+EVENT_TYPES = VALID_EVENT_TYPES
+DEFAULT_EVENTS = [ev for ev in VALID_EVENT_TYPES if ev not in ("online", "nearby_player")]
 VALID_LANGS = ("en", "zh-CN")
 SAFE_TELEGRAM_COMMANDS = ("help", "status", "start", "stop", "relog", "claim")
 
@@ -422,6 +423,10 @@ _MESSAGES = {
         ("Low server TPS", "Estimated server TPS dropped below the configured threshold."),
         ("服务器 TPS 偏低", "估算的服务器 TPS 已低于设定阈值。"),
     ),
+    "nearby_player": (
+        ("Nearby player detected", "Another player entered your visual range."),
+        ("发现周边玩家", "有其他玩家进入了当前视距范围。"),
+    ),
     "test": (
         ("Notification test", "This is a test message from MCC-web."),
         ("通知测试", "这是一条来自 MCC-web 的测试消息。"),
@@ -437,6 +442,10 @@ _FIELD_LABELS = {
     "health": ("Health", "生命值"), "threshold": ("Threshold", "阈值"),
     "action": ("Action", "触发动作"), "tps": ("Estimated TPS", "估算 TPS"),
     "food": ("Food", "饥饿值"), "auto_respawn": ("Auto respawn", "自动重生"),
+    "player": ("Player", "玩家"), "uuid": ("UUID", "UUID"),
+    "dim": ("Dimension", "维度"), "coords": ("Coordinates", "坐标"),
+    "x": ("X", "X"), "y": ("Y", "Y"), "z": ("Z", "Z"),
+    "distance": ("Distance", "距离"),
 }
 _SEVERITY_COLORS = {"info": 0x3498DB, "success": 0x2ECC71, "warning": 0xF1C40F, "error": 0xE74C3C}
 
@@ -526,9 +535,57 @@ def _format_field_value(value: Any, language: int) -> str:
     return _clip(str(value), 512)
 
 
+def _format_event_message(event: NotificationEvent, language: int) -> tuple[str, str]:
+    title, body = _MESSAGES[event.event_type][language]
+    f = event.fields
+    has_xyz = all(k in f and f[k] is not None for k in ("x", "y", "z"))
+    dim = f.get("dim")
+    if event.event_type == "player_died":
+        if has_xyz and dim is not None:
+            body = (
+                f"The player died in-game at ({f['x']}, {f['y']}, {f['z']}) [DIM {dim}].",
+                f"角色已在游戏中死亡，死亡坐标：({f['x']}, {f['y']}, {f['z']}) [维度 {dim}]。",
+            )[language]
+        elif has_xyz:
+            body = (
+                f"The player died in-game at ({f['x']}, {f['y']}, {f['z']}).",
+                f"角色已在游戏中死亡，死亡坐标：({f['x']}, {f['y']}, {f['z']})。",
+            )[language]
+        elif dim is not None:
+            body = (
+                f"The player died in-game [DIM {dim}].",
+                f"角色已在游戏中死亡 [维度 {dim}]。",
+            )[language]
+    elif event.event_type == "nearby_player":
+        player = _clip(_text(f.get("player")) or "Unknown", 64)
+        dist = f.get("distance")
+        if language == 0:
+            parts = [f"Player {player} entered visual range"]
+            if dist is not None:
+                parts.append(f"({dist}m away)")
+            if has_xyz:
+                parts.append(f"at ({f['x']}, {f['y']}, {f['z']})")
+            if dim is not None:
+                parts.append(f"[DIM {dim}]")
+            body = " ".join(parts) + "."
+        else:
+            details_zh: list[str] = []
+            if dist is not None:
+                details_zh.append(f"距离 {dist}m")
+            if dim is not None:
+                details_zh.append(f"维度 {dim}")
+            if has_xyz:
+                details_zh.append(f"坐标 ({f['x']}, {f['y']}, {f['z']})")
+            if details_zh:
+                body = f"玩家 {player} 进入了当前视距范围（{'，'.join(details_zh)}）。"
+            else:
+                body = f"玩家 {player} 进入了当前视距范围。"
+    return title, body
+
+
 def _format_payload(channel: dict, event: NotificationEvent) -> dict:
     language = VALID_LANGS.index(channel["lang"])
-    title, body = _MESSAGES[event.event_type][language]
+    title, body = _format_event_message(event, language)
     kind = channel["type"]
     if kind == "webhook":
         return {
@@ -537,7 +594,18 @@ def _format_payload(channel: dict, event: NotificationEvent) -> dict:
             "title": title, "message": body, "fields": event.fields, "timestamp": event.timestamp,
         }
 
-    fields = {"instance": event.instance_name or event.instance_id, **event.fields}
+    raw_fields = event.fields
+    has_xyz = all(k in raw_fields and raw_fields[k] is not None for k in ("x", "y", "z"))
+    fields: dict[str, Any] = {"instance": event.instance_name or event.instance_id}
+    for key, value in raw_fields.items():
+        if has_xyz and key in ("y", "z"):
+            continue
+        if has_xyz and key == "x":
+            fields["coords"] = f"({raw_fields['x']}, {raw_fields['y']}, {raw_fields['z']})"
+        elif key == "distance" and value is not None:
+            fields["distance"] = f"{value}m"
+        else:
+            fields[key] = value
     display_fields = [
         (_FIELD_LABELS.get(key, (key, key))[language], _format_field_value(value, language))
         for key, value in fields.items() if value is not None and value != ""
@@ -615,6 +683,20 @@ def _metric(value: Any) -> int | float | None:
     return round(number, 2)
 
 
+def _coord_int(value: Any) -> int | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        return value
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(number):
+        return None
+    return math.floor(number)
+
+
 class NotificationManager:
     """Single event loop owner for channel configuration, delivery and history."""
 
@@ -623,7 +705,7 @@ class NotificationManager:
         self._channels = self._load()
         self._history: deque[dict] = deque(maxlen=20)
         self._instance_state: dict[str, _InstanceState] = {}
-        self._last_delivery: dict[tuple[str, str | None, str], float] = {}
+        self._last_delivery: dict[tuple[Any, ...], float] = {}
         self._queue: asyncio.Queue[NotificationEvent] = asyncio.Queue(maxsize=_QUEUE_SIZE)
         self._http_session_factory = http_session_factory
         self._session: aiohttp.ClientSession | None = None
@@ -832,6 +914,15 @@ class NotificationManager:
             fields = {}
             if (hp := _metric(payload.get("health", payload.get("hp")))) is not None:
                 fields["health"] = hp
+            if (dim := _coord_int(payload.get("dim", payload.get("dimension")))) is not None:
+                fields["dim"] = dim
+            x = _coord_int(payload.get("x"))
+            y = _coord_int(payload.get("y"))
+            z = _coord_int(payload.get("z"))
+            if x is not None and y is not None and z is not None:
+                fields["x"] = x
+                fields["y"] = y
+                fields["z"] = z
             if isinstance(payload.get("auto_respawn"), bool):
                 fields["auto_respawn"] = payload["auto_respawn"]
             if (reason := _text(payload.get("reason"))):
@@ -844,6 +935,25 @@ class NotificationManager:
             if (threshold := _metric(payload.get("threshold", payload.get("low_tps_threshold")))) is not None:
                 fields["threshold"] = threshold
             emit("low_tps", "warning", **fields)
+        elif event_type == "nearby_player":
+            player_name = _MC_COLORS.sub("", _text(payload.get("player") or payload.get("name"))).strip()
+            if not player_name:
+                return
+            fields = {"player": player_name}
+            if (player_uuid := _text(payload.get("uuid")).strip()):
+                fields["uuid"] = player_uuid
+            if (dim := _coord_int(payload.get("dim", payload.get("dimension")))) is not None:
+                fields["dim"] = dim
+            x = _coord_int(payload.get("x"))
+            y = _coord_int(payload.get("y"))
+            z = _coord_int(payload.get("z"))
+            if x is not None and y is not None and z is not None:
+                fields["x"] = x
+                fields["y"] = y
+                fields["z"] = z
+            if (dist := _metric(payload.get("distance"))) is not None:
+                fields["distance"] = dist
+            emit("nearby_player", "warning", **fields)
 
     def enqueue_event(self, event: NotificationEvent) -> None:
         if not self._closing:
@@ -1127,7 +1237,15 @@ class NotificationManager:
                     channel = self._channels.get(channel_id)
                     if channel is None or not _subscribed(channel, event.instance_id, event.event_type):
                         continue
-                    key = (channel_id, event.instance_id, event.event_type)
+                    if event.event_type == "nearby_player":
+                        key: tuple[Any, ...] = (
+                            channel_id,
+                            event.instance_id,
+                            event.event_type,
+                            _text(event.fields.get("player")).casefold(),
+                        )
+                    else:
+                        key = (channel_id, event.instance_id, event.event_type)
                     cooldown = channel["cooldown_seconds"] if event.event_type not in _BYPASS_COOLDOWN else 0
                     last_delivery = self._last_delivery.get(key)
                     if cooldown and last_delivery is not None and event.occurred_at - last_delivery < cooldown:

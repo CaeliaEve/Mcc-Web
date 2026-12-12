@@ -40,6 +40,9 @@ PLAY_S2C_UPDATE_HEALTH = 0x06
 PLAY_S2C_RESPAWN = 0x07
 PLAY_S2C_PLAYER_POS_LOOK = 0x08
 PLAY_S2C_HELD_ITEM_CHANGE = 0x09
+PLAY_S2C_SPAWN_PLAYER = 0x0C
+PLAY_S2C_DESTROY_ENTITIES = 0x13
+PLAY_S2C_ENTITY_TELEPORT = 0x18
 PLAY_S2C_SET_EXPERIENCE = 0x1F
 PLAY_S2C_OPEN_WINDOW = 0x2D
 PLAY_S2C_CLOSE_WINDOW = 0x2E
@@ -1156,6 +1159,59 @@ def parse_player_pos_look(payload: bytes) -> dict[str, float | bool]:
 
 def parse_held_item_change(payload: bytes) -> int:
     return BufferReader(payload).read_byte()
+
+
+def parse_spawn_player(payload: bytes) -> dict[str, Any]:
+    reader = BufferReader(payload)
+    entity_id = reader.read_varint()
+    uuid = reader.read_string(36)
+    name = reader.read_string(16)
+    data_count = reader.read_varint()
+    if not 0 <= data_count <= 64:
+        raise ValueError(f"Invalid spawn player property count: {data_count}")
+    for _ in range(data_count):
+        reader.read_string(32767)
+        reader.read_string(32767)
+        reader.read_string(32767)
+    x = reader.read_int() / 32.0
+    y = reader.read_int() / 32.0
+    z = reader.read_int() / 32.0
+    reader.read_byte()  # yaw
+    reader.read_byte()  # pitch
+    current_item = reader.read_short()
+    return {
+        "entity_id": entity_id,
+        "uuid": uuid,
+        "name": name,
+        "x": x,
+        "y": y,
+        "z": z,
+        "current_item": current_item,
+    }
+
+
+def parse_destroy_entities(payload: bytes) -> list[int]:
+    reader = BufferReader(payload)
+    count = reader.read_ubyte()
+    return [reader.read_int() for _ in range(count)]
+
+
+def parse_entity_teleport(payload: bytes) -> dict[str, Any]:
+    reader = BufferReader(payload)
+    entity_id = reader.read_int()
+    x = reader.read_int() / 32.0
+    y = reader.read_int() / 32.0
+    z = reader.read_int() / 32.0
+    yaw = reader.read_byte()
+    pitch = reader.read_byte()
+    return {
+        "entity_id": entity_id,
+        "x": x,
+        "y": y,
+        "z": z,
+        "yaw": yaw,
+        "pitch": pitch,
+    }
 
 
 def parse_open_window(payload: bytes) -> dict[str, int | str | bool | None]:
