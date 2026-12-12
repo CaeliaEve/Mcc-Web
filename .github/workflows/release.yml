@@ -59,7 +59,7 @@ jobs:
 
       - name: Create or update GitHub Release (from CHANGELOG.md)
         if: steps.changelog.outputs.has_notes == 'true'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           name: MCC-web ${{ github.ref_name }}
           body_path: release_notes.md
@@ -68,7 +68,7 @@ jobs:
 
       - name: Create or update GitHub Release (fallback auto-generated notes)
         if: steps.changelog.outputs.has_notes != 'true'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           name: MCC-web ${{ github.ref_name }}
           generate_release_notes: true
