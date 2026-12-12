@@ -11,6 +11,7 @@
   const pins = new Map();
   const afkStates = new Map();
   const telemetryStates = new Map();
+  const pingStates = new Map();
   const authPrompts = new Map();
   const lastLogSeqByInstance = new Map();
   const logEntriesByInstance = new Map();
@@ -39,7 +40,10 @@
   let pendingConfirm = null;
   let alerts = null;
   let ops = null;
+  let waypointsModal = null;
+  let packetTap = null;
   let playersPopoverOpen = false;
+  let nearbyPopoverOpen = false;
   let respawnBusy = false;
   let autoScroll = true;
   let voiceEnabled = false;
@@ -268,6 +272,10 @@
     $('drawer-btn-alerts').disabled = !signedIn;
     $('btn-open-ops').disabled = !signedIn;
     $('drawer-btn-ops').disabled = !signedIn;
+    $('btn-open-waypoints').disabled = !signedIn;
+    $('drawer-btn-waypoints').disabled = !signedIn;
+    $('btn-open-packet-tap').disabled = !signedIn;
+    $('drawer-btn-packet-tap').disabled = !signedIn;
     visible('password-warning-banner', signedIn && result?.must_change_password === true);
   }
 
@@ -454,7 +462,7 @@
     setDrawer(false);
     alerts = {
       focus: document.activeElement, tab: 'channels', busy: false, ready: false,
-      network: null, channels: [], history: [], eventTypes: [], form: null, status: null,
+      network: null, egress: null, channels: [], history: [], eventTypes: [], form: null, status: null,
     };
     setAlertsSubTab('channels');
     visible('alerts-modal', true);
@@ -520,7 +528,7 @@
     setAlertsStatus(progress);
     try {
       const result = await apiFetch(url, options);
-      if (alerts === state) onSuccess(result);
+      if (alerts === state) await onSuccess(result);
     } catch (error) {
       if (alerts === state) onError(alertErrorKeys.get(error?.data?.error));
     } finally {
@@ -532,8 +540,16 @@
   }
 
   function loadAlerts() {
-    return requestAlerts('/api/notifications', {}, 'alerts.loading', (data) => {
+    return requestAlerts('/api/notifications', {}, 'alerts.loading', async (data) => {
+      let egress = null;
+      try {
+        egress = await apiFetch('/api/network/egress');
+      } catch (_) {
+        egress = null;
+      }
+      if (!alerts) return;
       alerts.network = data.network;
+      alerts.egress = egress;
       alerts.channels = data.channels;
       alerts.history = data.history;
       alerts.eventTypes = data.event_types;
@@ -557,12 +573,29 @@
 
   function renderAlertsNetwork() {
     const network = alerts?.network;
+    const egress = alerts?.egress;
+    const mc = asObject(egress?.mc) ? egress.mc : egress;
     const badges = [];
     if (network) {
       badges.push(network.proxy_configured
         ? alertBadge(t('alerts.proxy'), 'gold') : alertBadge(t('alerts.direct')));
       if (network.telegram_relay_configured) badges.push(alertBadge(t('alerts.telegram_relay'), 'emerald'));
       if (network.discord_relay_configured) badges.push(alertBadge(t('alerts.discord_relay'), 'emerald'));
+    }
+    if (asObject(mc)) {
+      if (!mc.proxy_configured) {
+        badges.push(alertBadge(t('alerts.mc_direct'), 'muted'));
+      } else if (mc.proxy_scheme === 'invalid' || !mc.proxy_host) {
+        badges.push(alertBadge(t('alerts.mc_proxy_invalid'), 'redstone'));
+      } else {
+        badges.push(alertBadge(
+          t('alerts.mc_proxy_active', { target: `${mc.proxy_scheme}://${mc.proxy_host}` }),
+          'gold',
+        ));
+      }
+      badges.push(mc.srv_enabled !== false
+        ? alertBadge(t('alerts.srv_on'), 'emerald')
+        : alertBadge(t('alerts.srv_off'), 'muted'));
     }
     $('alerts-network-badges').replaceChildren(...badges);
   }
@@ -573,6 +606,7 @@
     input.type = 'checkbox';
     input.value = value;
     input.checked = checked;
+    if (value === 'nearby_player') input.id = 'alert-ev-nearby-player';
     wrapper.append(input, create('span', null, label));
     return wrapper;
   }
@@ -714,8 +748,10 @@
       $('alert-ch-remote-control').checked = false;
       $('alert-ch-allowed-chats').value = '';
     }
-    const selectedEvents = channel?.events ?? alerts.eventTypes.filter((event) => event !== 'online');
-    $('alert-ch-events').replaceChildren(...alerts.eventTypes.map((event) => (
+    const eventTypes = [...(alerts.eventTypes || [])];
+    if (!eventTypes.includes('nearby_player')) eventTypes.push('nearby_player');
+    const selectedEvents = channel?.events ?? eventTypes.filter((event) => event !== 'online' && event !== 'nearby_player');
+    $('alert-ch-events').replaceChildren(...eventTypes.map((event) => (
       alertOption(event, alertLabel('event', event), selectedEvents.includes(event))
     )));
     const scope = channel?.instances ?? [];
@@ -939,7 +975,10 @@
     finishConfirm(false);
     closeAlerts();
     closeOps();
+    closeWaypoints();
+    closePacketTap();
     setPlayersPopover(false);
+    setNearbyPopover(false);
     setAddInstance(false);
     closeEditInstance();
     visible('ms-auth-modal', false);
@@ -948,6 +987,7 @@
     instances.clear();
     afkStates.clear();
     telemetryStates.clear();
+    pingStates.clear();
     authPrompts.clear();
     lastLogSeqByInstance.clear();
     logEntriesByInstance.clear();
@@ -1311,6 +1351,11 @@
     const busy = state !== 'offline';
     for (const id of ['btn-start', 'drawer-btn-start']) $(id).disabled = !instance || busy;
     for (const id of ['btn-stop', 'drawer-btn-stop']) $(id).disabled = !instance || !busy || instance.state === 'stopping';
+    const pingBusy = Boolean(instance && pingStates.get(instance.id)?.busy);
+    for (const id of ['btn-top-ping', 'btn-ping-instance', 'drawer-btn-ping']) {
+      $(id).disabled = !instance || pingBusy;
+    }
+    renderInstancePing();
     for (const [suffix, value] of [['afk', 'afk'], ['gtnh', 'gtnh_interactive']]) {
       for (const prefix of ['btn', 'drawer-btn']) {
         const button = $(`${prefix}-mode-${suffix}`);
@@ -1351,6 +1396,7 @@
     pins.delete(id);
     afkStates.delete(id);
     telemetryStates.delete(id);
+    pingStates.delete(id);
     authPrompts.delete(id);
     lastLogSeqByInstance.delete(id);
     logEntriesByInstance.delete(id);
@@ -1398,6 +1444,7 @@
     activeId = id;
     if (changed) {
       setPlayersPopover(false);
+      setNearbyPopover(false);
       clearConsole();
       const cachedLogs = id != null ? logEntriesByInstance.get(id) : null;
       if (cachedLogs?.length && socket?.readyState !== WebSocket.OPEN) appendLogs(cachedLogs);
@@ -1419,6 +1466,16 @@
     renderAfkStatus();
     renderTelemetry();
     renderAuthPrompt();
+    if (changed) {
+      if (waypointsModal) {
+        if (id == null) closeWaypoints();
+        else loadWaypoints();
+      }
+      if (packetTap) {
+        if (id == null) closePacketTap();
+        else loadPacketTap();
+      }
+    }
     if (gtnhTabs.has(activeTab) && getActiveInstance()?.mode !== 'gtnh_interactive') activateTab('terminal');
     notifyViews('onInstanceChanged', getActiveInstance());
   }
@@ -2293,6 +2350,8 @@
     }
     addAutostartTouched = false;
     $('add-instance-form').reset();
+    $('add-inst-ping-result').replaceChildren();
+    visible('add-inst-ping-result', false);
     updateAddFields();
     text('add-instance-error', '');
     visible('add-instance-modal', open);
@@ -2432,6 +2491,8 @@
     editingInstanceId = instance.id;
     editInstanceFocus = document.activeElement;
     $('edit-instance-form').reset();
+    $('edit-inst-ping-result').replaceChildren();
+    visible('edit-inst-ping-result', false);
     text('edit-instance-title', t('inst.edit_title_named', { name: instance.name }));
     $('edit-inst-name').value = instance.name ?? '';
     $('edit-inst-host').value = instance.server_host ?? '';
@@ -2457,6 +2518,8 @@
     editingInstanceId = null;
     visible('edit-instance-modal', false);
     $('edit-instance-form').reset();
+    $('edit-inst-ping-result').replaceChildren();
+    visible('edit-inst-ping-result', false);
     text('edit-instance-error', '');
     if (authenticated) editInstanceFocus?.focus();
     editInstanceFocus = null;
@@ -2685,17 +2748,33 @@
       renderOpsAuditInstanceOptions();
       renderAuditLog();
     }
+    if (isVisible('waypoints-modal')) {
+      applyDom($('waypoints-modal'));
+      renderWaypoints();
+    }
+    if (isVisible('packet-tap-modal')) {
+      applyDom($('packet-tap-modal'));
+      renderPacketTap();
+    }
     notifyViews('onLangChanged', getLang());
   }
 
   function receiveTelemetry(id, data, partial = false) {
     if (!asObject(data)) return;
     const prev = telemetryStates.get(id) || {};
+    const nextNearbyCount = Number(data.nearby_player_count);
+    const keepNearby = partial
+      ? (nextNearbyCount === 0 ? [] : (data.nearby_players ?? prev.nearby_players))
+      : data.nearby_players;
     const merged = partial
-      ? { ...prev, ...data, online_players: data.online_players ?? prev.online_players }
+      ? { ...prev, ...data, online_players: data.online_players ?? prev.online_players, nearby_players: keepNearby }
       : { ...prev, ...data };
     telemetryStates.set(id, merged);
     if (id === activeId) renderTelemetry();
+    if (id === activeId && waypointsModal && data.known_seed != null && waypointsModal.knownSeed !== data.known_seed) {
+      waypointsModal.knownSeed = data.known_seed;
+      renderWaypoints();
+    }
   }
 
   async function loadTelemetry(id) {
@@ -2760,6 +2839,37 @@
     $('telemetry-players-list').replaceChildren(...rows);
     visible('telemetry-players-empty', !rows.length);
 
+    const nearbyList = Array.isArray(data.nearby_players) ? data.nearby_players : [];
+    const nearbyCount = Number.isFinite(Number(data.nearby_player_count))
+      ? Math.max(0, Number(data.nearby_player_count))
+      : nearbyList.length;
+    text('telemetry-nearby-count', String(nearbyCount));
+    const isOnline = statusOf(instance)[0] === 'online';
+    const nearbyBtn = $('btn-telemetry-nearby');
+    nearbyBtn.classList.toggle('mc-btn-gold', nearbyCount > 0);
+    nearbyBtn.classList.toggle('is-nearby-online', isOnline && nearbyCount === 0);
+
+    const nearbyRows = nearbyList.map((player) => {
+      const row = create('li', 'mc-player-row mc-nearby-row');
+      const dist = typeof player?.distance === 'number' && Number.isFinite(player.distance) ? player.distance : null;
+      const tone = dist == null ? 'muted' : dist <= 16 ? 'redstone' : dist <= 48 ? 'gold' : 'emerald';
+      const distLabel = dist == null
+        ? t('telemetry.nearby_dist_unknown')
+        : t('telemetry.nearby_dist', { dist: dist.toFixed(1) });
+      const px = Number.isFinite(Number(player?.x)) ? Math.floor(Number(player.x)) : '—';
+      const py = Number.isFinite(Number(player?.y)) ? Math.floor(Number(player.y)) : '—';
+      const pz = Number.isFinite(Number(player?.z)) ? Math.floor(Number(player.z)) : '—';
+      const meta = create('div', 'mc-nearby-meta');
+      meta.append(
+        create('strong', 'mc-player-name', String(player?.name || player?.uuid || '?')),
+        create('code', 'mc-nearby-coords', `(${px}, ${py}, ${pz})`),
+      );
+      row.append(meta, create('span', `mc-badge is-${tone}`, distLabel));
+      return row;
+    });
+    $('telemetry-nearby-list').replaceChildren(...nearbyRows);
+    visible('telemetry-nearby-empty', !nearbyRows.length);
+
     const dead = Boolean(instance && data.is_dead === true);
     visible('btn-telemetry-respawn', dead);
     $('btn-telemetry-respawn').disabled = respawnBusy || !dead;
@@ -2767,10 +2877,158 @@
 
   function setPlayersPopover(open) {
     playersPopoverOpen = Boolean(open);
+    if (playersPopoverOpen && nearbyPopoverOpen) setNearbyPopover(false);
     visible('telemetry-players-popover', playersPopoverOpen);
     $('btn-telemetry-players').setAttribute('aria-expanded', String(playersPopoverOpen));
     if (playersPopoverOpen && activeId != null) {
       loadTelemetry(activeId).catch(() => {});
+    }
+  }
+
+  function setNearbyPopover(open) {
+    nearbyPopoverOpen = Boolean(open);
+    if (nearbyPopoverOpen && playersPopoverOpen) setPlayersPopover(false);
+    visible('telemetry-nearby-popover', nearbyPopoverOpen);
+    $('btn-telemetry-nearby').setAttribute('aria-expanded', String(nearbyPopoverOpen));
+    if (nearbyPopoverOpen && activeId != null) {
+      loadTelemetry(activeId).catch(() => {});
+    }
+  }
+
+  function buildPingBadges(data, errorText, busy) {
+    if (busy) return [alertBadge(t('ping.testing'), 'gold')];
+    if (errorText) {
+      return [
+        alertBadge(t('ping.unreachable'), 'redstone'),
+        create('span', 'mc-ping-err-text', errorText),
+      ];
+    }
+    if (!asObject(data)) return [];
+    const badges = [alertBadge(t('ping.online'), 'emerald')];
+    if (typeof data.latency_ms === 'number' && Number.isFinite(data.latency_ms)) {
+      const rtt = Math.max(0, Math.round(data.latency_ms));
+      const tone = rtt <= 100 ? 'emerald' : rtt <= 250 ? 'gold' : 'redstone';
+      badges.push(alertBadge(t('ping.rtt', { ms: rtt }), tone));
+    } else {
+      badges.push(alertBadge(t('ping.rtt_na'), 'muted'));
+    }
+    const online = Number(data.players?.online) || 0;
+    const max = Number(data.players?.max) || 0;
+    badges.push(alertBadge(t('ping.players', { online, max }), online > 0 ? 'emerald' : 'muted'));
+    if (data.version?.name) {
+      badges.push(alertBadge(t('ping.version', { version: data.version.name }), 'muted'));
+    }
+    const modCount = Number(data.modinfo?.mod_count) || 0;
+    const modType = String(data.modinfo?.mod_type || '').trim();
+    if (modCount > 0 || modType) {
+      badges.push(alertBadge(
+        modType ? t('ping.mods', { type: modType, count: modCount }) : t('ping.mods_count', { count: modCount }),
+        'muted',
+      ));
+    }
+    if (asObject(data.mod_diff)) {
+      const added = Object.keys(data.mod_diff.added || {}).length;
+      const removed = Object.keys(data.mod_diff.removed || {}).length;
+      const changed = Object.keys(data.mod_diff.changed || {}).length;
+      if (!added && !removed && !changed) {
+        badges.push(alertBadge(t('ping.mod_diff_exact'), 'emerald'));
+      } else {
+        badges.push(alertBadge(
+          t('ping.mod_diff', { added, removed, changed }),
+          removed || changed ? 'gold' : 'emerald',
+        ));
+      }
+    }
+    if (data.used_srv) {
+      const target = `${data.resolved_host || data.host}:${data.resolved_port || data.port}`;
+      const srv = alertBadge(t('ping.srv'), 'gold');
+      srv.title = t('ping.srv_resolved', { target });
+      badges.push(srv);
+    }
+    return badges;
+  }
+
+  function renderInstancePing() {
+    const state = activeId != null ? pingStates.get(activeId) : null;
+    const show = Boolean(state?.visible);
+    visible('inst-ping-card', show);
+    if (!show) {
+      $('inst-ping-badges').replaceChildren();
+      $('inst-ping-motd').replaceChildren();
+      visible('inst-ping-motd', false);
+      text('inst-ping-players', '');
+      visible('inst-ping-players', false);
+      return;
+    }
+    $('inst-ping-badges').replaceChildren(...buildPingBadges(state.data, state.error, state.busy));
+    const motdRaw = state.data?.motd_raw || state.data?.motd || '';
+    const hasMotd = Boolean(!state.busy && !state.error && String(motdRaw).trim());
+    visible('inst-ping-motd', hasMotd);
+    if (hasMotd) $('inst-ping-motd').replaceChildren(renderMcFormattedLine(motdRaw, state.data?.motd));
+    else $('inst-ping-motd').replaceChildren();
+    const sample = Array.isArray(state.data?.players?.sample) ? state.data.players.sample.filter(Boolean) : [];
+    const hasSample = Boolean(!state.busy && !state.error && sample.length);
+    visible('inst-ping-players', hasSample);
+    text('inst-ping-players', hasSample ? t('ping.sample', { names: sample.slice(0, 12).join(', ') }) : '');
+  }
+
+  function dismissInstancePing() {
+    if (activeId == null) return;
+    const state = pingStates.get(activeId);
+    if (!state) return;
+    state.visible = false;
+    renderInstancePing();
+  }
+
+  async function pingActiveInstance() {
+    const instance = getActiveInstance();
+    if (!instance) return;
+    setDrawer(false);
+    const id = instance.id;
+    if (pingStates.get(id)?.busy) return;
+    const version = sessionVersion;
+    pingStates.set(id, { visible: true, busy: true, data: null, error: null });
+    renderActive();
+    try {
+      const data = await apiFetch(instanceUrl(id, '/ping'));
+      if (version !== sessionVersion || !instances.has(id)) return;
+      pingStates.set(id, { visible: true, busy: false, data, error: null });
+    } catch (error) {
+      if (version !== sessionVersion || !instances.has(id)) return;
+      pingStates.set(id, { visible: true, busy: false, data: null, error: errorMessage(error) });
+    } finally {
+      if (id === activeId) renderActive();
+    }
+  }
+
+  async function testModalServer(prefix) {
+    const hostInput = $(`${prefix}-inst-host`);
+    const portId = `${prefix}-inst-port`;
+    const button = $(`btn-test-${prefix}-server`);
+    const outId = `${prefix}-inst-ping-result`;
+    const out = $(outId);
+    if (button.disabled) return;
+    const host = hostInput.value.trim();
+    if (!host) {
+      out.replaceChildren(...buildPingBadges(null, t('ping.host_required'), false));
+      visible(outId, true);
+      hostInput.focus();
+      return;
+    }
+    const port = numberFrom(portId) ?? 25565;
+    const version = sessionVersion;
+    button.disabled = true;
+    out.replaceChildren(...buildPingBadges(null, null, true));
+    visible(outId, true);
+    try {
+      const data = await apiFetch('/api/ping', { method: 'POST', body: { host, port } });
+      if (version !== sessionVersion) return;
+      out.replaceChildren(...buildPingBadges(data, null, false));
+    } catch (error) {
+      if (version !== sessionVersion) return;
+      out.replaceChildren(...buildPingBadges(null, errorMessage(error), false));
+    } finally {
+      button.disabled = false;
     }
   }
 
@@ -2790,6 +3048,466 @@
       respawnBusy = false;
       renderTelemetry();
     }
+  }
+
+  const wpCategories = [
+    ['', 'all'],
+    ['death', 'death'],
+    ['vein', 'vein'],
+    ['machine', 'machine'],
+    ['vending', 'vending'],
+    ['custom', 'custom'],
+  ];
+  const wpCategoryTones = {
+    death: 'redstone',
+    vein: 'gold',
+    machine: 'emerald',
+    vending: 'emerald',
+    custom: 'muted',
+  };
+
+  async function copyClipboardText(value) {
+    try {
+      await navigator.clipboard.writeText(String(value));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function openWaypoints() {
+    if (!authenticated || waypointsModal) return;
+    if (activeId == null) {
+      showToast('info', t('inst.select_first'));
+      return;
+    }
+    setDrawer(false);
+    waypointsModal = {
+      focus: document.activeElement,
+      category: '',
+      busy: false,
+      items: [],
+      knownSeed: telemetryStates.get(activeId)?.known_seed ?? null,
+      currentPos: null,
+      status: null,
+    };
+    $('waypoints-form').reset();
+    text('waypoints-form-error', '');
+    renderWaypoints();
+    visible('waypoints-modal', true);
+    $('btn-close-waypoints').focus();
+    return loadWaypoints();
+  }
+
+  function closeWaypoints() {
+    if (!waypointsModal) return;
+    const { focus } = waypointsModal;
+    visible('waypoints-modal', false);
+    $('waypoints-form').reset();
+    text('waypoints-form-error', '');
+    text('waypoints-status', '');
+    $('waypoints-list').replaceChildren();
+    waypointsModal = null;
+    if (authenticated) focus?.focus();
+  }
+
+  function setWaypointsStatus(key, kind, rawText) {
+    if (!waypointsModal) return;
+    waypointsModal.status = (key || rawText) ? { key, kind, text: rawText } : null;
+    const st = waypointsModal.status;
+    text('waypoints-status', st ? (st.text ?? t(st.key)) : '');
+    $('waypoints-status').classList.toggle('is-error', st?.kind === 'error');
+    $('waypoints-status').classList.toggle('is-success', st?.kind === 'success');
+  }
+
+  async function loadWaypoints() {
+    const state = waypointsModal;
+    const id = activeId;
+    if (!state || id == null) return;
+    state.busy = true;
+    setWaypointsStatus('wp.loading');
+    const suffix = state.category ? `/waypoints?category=${encodeURIComponent(state.category)}` : '/waypoints';
+    try {
+      const data = await apiFetch(instanceUrl(id, suffix));
+      if (waypointsModal !== state || activeId !== id) return;
+      state.items = Array.isArray(data?.waypoints) ? data.waypoints : [];
+      state.knownSeed = data?.known_seed ?? telemetryStates.get(id)?.known_seed ?? null;
+      state.currentPos = asObject(data?.current_pos) ? data.current_pos : null;
+      setWaypointsStatus(null);
+      renderWaypoints();
+    } catch (error) {
+      if (waypointsModal === state && activeId === id) {
+        setWaypointsStatus(null, 'error', error?.data?.error || errorMessage(error) || t('wp.load_failed'));
+      }
+    } finally {
+      if (waypointsModal === state) state.busy = false;
+    }
+  }
+
+  function renderWaypoints() {
+    if (!waypointsModal) return;
+    const inst = getActiveInstance();
+    text('waypoints-instance-badge', inst ? `${inst.name} (${inst.id})` : (activeId || '—'));
+    const seedStr = waypointsModal.knownSeed != null ? String(waypointsModal.knownSeed).trim() : '';
+    const hasSeed = Boolean(seedStr);
+    text('waypoints-seed-value', hasSeed ? seedStr : t('wp.seed_uncaptured'));
+    visible('btn-copy-seed', hasSeed);
+
+    const pos = waypointsModal.currentPos;
+    text('waypoints-pos-hint', pos
+      ? t('wp.pos_current', { dim: pos.dim ?? 0, x: pos.x, y: pos.y, z: pos.z })
+      : t('wp.pos_offline'));
+
+    for (const [cat, suffix] of wpCategories) {
+      const btn = $(`btn-wp-cat-${suffix}`);
+      const selected = waypointsModal.category === cat;
+      btn.classList.toggle('is-active', selected);
+      btn.setAttribute('aria-pressed', String(selected));
+    }
+
+    const ordered = [...waypointsModal.items].reverse();
+    const rows = ordered.map((wp) => {
+      const row = create('li', 'mc-wp-row');
+      const head = create('div', 'mc-wp-row-head');
+      const catKey = `wp.cat_${wp.category}`;
+      const catLabel = t(catKey) === catKey ? wp.category : t(catKey);
+      head.append(
+        alertBadge(catLabel, wpCategoryTones[wp.category] || 'muted'),
+        create('strong', 'mc-wp-label', wp.label),
+        create('code', 'mc-wp-coords', `DIM ${wp.dim} (${wp.x}, ${wp.y}, ${wp.z})`),
+      );
+      const meta = create('div', 'mc-wp-row-meta');
+      if (wp.created_at) {
+        const date = new Date(wp.created_at);
+        meta.append(create('time', 'mc-wp-time', Number.isNaN(date.getTime()) ? wp.created_at : date.toLocaleString(getLang())));
+      }
+      if (wp.note) meta.append(create('span', 'mc-wp-note', wp.note));
+
+      const actions = create('div', 'mc-wp-row-actions');
+      const copyBtn = create('button', 'mc-btn mc-btn-sm', t('wp.copy_coords'));
+      copyBtn.type = 'button';
+      copyBtn.addEventListener('click', async () => {
+        const formatted = `${wp.x}, ${wp.y}, ${wp.z}`;
+        const summary = `DIM ${wp.dim} (${formatted})`;
+        const ok = await copyClipboardText(formatted);
+        showToast(ok ? 'success' : 'info', t(ok ? 'wp.coords_copied' : 'wp.copy_failed', { coords: summary }));
+      });
+      const delBtn = create('button', 'mc-btn mc-btn-sm mc-btn-danger', t('common.delete'));
+      delBtn.type = 'button';
+      delBtn.addEventListener('click', () => { deleteWaypoint(wp).catch(reportError); });
+      actions.append(copyBtn, delBtn);
+      row.append(head, meta, actions);
+      return row;
+    });
+    $('waypoints-list').replaceChildren(...rows);
+    visible('waypoints-empty', !rows.length && !waypointsModal.busy);
+  }
+
+  async function copyWorldSeed() {
+    const seedStr = waypointsModal?.knownSeed != null ? String(waypointsModal.knownSeed).trim() : '';
+    if (!seedStr) return;
+    const ok = await copyClipboardText(seedStr);
+    showToast(ok ? 'success' : 'info', ok ? t('wp.seed_copied') : t('wp.copy_failed', { coords: seedStr }));
+  }
+
+  async function saveWaypoint() {
+    const state = waypointsModal;
+    const id = activeId;
+    if (!state || state.busy || id == null) return;
+    text('waypoints-form-error', '');
+    const label = $('wp-input-label').value.trim();
+    if (!label || label.length > 120) {
+      text('waypoints-form-error', t('wp.err_label'));
+      $('wp-input-label').focus();
+      return;
+    }
+    const category = $('wp-input-category').value || 'custom';
+    const note = $('wp-input-note').value.trim();
+    const dim = numberFrom('wp-input-dim');
+    const x = numberFrom('wp-input-x');
+    const y = numberFrom('wp-input-y');
+    const z = numberFrom('wp-input-z');
+    const coordsProvided = [x, y, z].filter((v) => v !== undefined).length;
+    if (coordsProvided > 0 && coordsProvided < 3) {
+      text('waypoints-form-error', t('wp.err_partial_coords'));
+      return;
+    }
+    const body = { label, category, note };
+    if (dim !== undefined) body.dim = Math.trunc(dim);
+    if (coordsProvided === 3) {
+      body.x = Math.trunc(x);
+      body.y = Math.trunc(y);
+      body.z = Math.trunc(z);
+    }
+    state.busy = true;
+    $('btn-save-waypoint').disabled = true;
+    try {
+      await apiMutateWithPin(instanceUrl(id, '/waypoints'), body, id);
+      if (waypointsModal !== state || activeId !== id) return;
+      $('waypoints-form').reset();
+      $('wp-input-category').value = state.category || 'custom';
+      showToast('success', t('wp.saved'));
+      await loadWaypoints();
+    } catch (error) {
+      if (waypointsModal === state && error?.name !== 'AbortError' && error?.status !== 401) {
+        const msg = error?.data?.code === 'offline'
+          ? t('wp.err_offline_coords')
+          : (error?.data?.error || errorMessage(error));
+        text('waypoints-form-error', msg);
+      }
+    } finally {
+      if (waypointsModal === state) {
+        state.busy = false;
+        $('btn-save-waypoint').disabled = false;
+      }
+    }
+  }
+
+  async function deleteWaypoint(wp) {
+    const state = waypointsModal;
+    const id = activeId;
+    if (!state || state.busy || id == null) return;
+    const confirmed = await confirmDialog({
+      title: t('wp.delete_title'),
+      message: t('wp.delete_confirm', { label: wp.label }),
+      confirmText: t('common.delete'),
+      danger: true,
+    });
+    if (!confirmed || waypointsModal !== state || activeId !== id) return;
+    state.busy = true;
+    try {
+      await mutateWithPin('DELETE', instanceUrl(id, `/waypoints/${encodeURIComponent(wp.id)}`), {}, id);
+      if (waypointsModal !== state || activeId !== id) return;
+      showToast('success', t('wp.deleted'));
+      await loadWaypoints();
+    } finally {
+      if (waypointsModal === state) state.busy = false;
+    }
+  }
+
+  function bindWaypointsControls() {
+    click(['btn-open-waypoints', 'drawer-btn-waypoints'], openWaypoints);
+    click(['btn-close-waypoints'], closeWaypoints);
+    click(['btn-waypoints-refresh'], () => loadWaypoints());
+    click(['btn-copy-seed'], () => { copyWorldSeed().catch(reportError); });
+    on('waypoints-modal', 'click', (event) => {
+      if (event.target === $('waypoints-modal')) closeWaypoints();
+    });
+    on('waypoints-filter-tabs', 'click', (event) => {
+      const button = event.target.closest('button[data-wp-cat]');
+      if (!button || !waypointsModal) return;
+      const next = button.dataset.wpCat ?? '';
+      if (waypointsModal.category === next) return;
+      waypointsModal.category = next;
+      renderWaypoints();
+      loadWaypoints();
+    });
+    on('waypoints-form', 'input', () => text('waypoints-form-error', ''));
+    on('waypoints-form', 'submit', (event) => {
+      event.preventDefault();
+      saveWaypoint().catch(reportError);
+    });
+  }
+
+  function formatByteSize(bytes) {
+    const n = Math.max(0, Number(bytes) || 0);
+    if (n < 1024) return `${Math.round(n)} B`;
+    if (n < 1048576) return `${(n / 1024).toFixed(1)} KiB`;
+    return `${(n / 1048576).toFixed(2)} MiB`;
+  }
+
+  function openPacketTap() {
+    if (!authenticated) return;
+    if (activeId == null) {
+      showToast('info', t('inst.select_first'));
+      return;
+    }
+    setDrawer(false);
+    if (isVisible('ops-modal')) closeOps();
+    if (packetTap) return loadPacketTap();
+    packetTap = {
+      focus: document.activeElement,
+      dir: 'all',
+      busy: false,
+      stats: null,
+      entries: [],
+      status: null,
+    };
+    $('ptap-filter-channel').value = '';
+    $('ptap-include-skipped').checked = true;
+    renderPacketTap();
+    visible('packet-tap-modal', true);
+    $('btn-close-packet-tap').focus();
+    return loadPacketTap();
+  }
+
+  function closePacketTap() {
+    if (!packetTap) return;
+    const { focus } = packetTap;
+    visible('packet-tap-modal', false);
+    $('ptap-entries-body').replaceChildren();
+    $('ptap-channels-bar').replaceChildren();
+    text('ptap-status', '');
+    packetTap = null;
+    if (authenticated) focus?.focus();
+  }
+
+  function setPacketTapStatus(key, kind, rawText) {
+    if (!packetTap) return;
+    packetTap.status = (key || rawText) ? { key, kind, text: rawText } : null;
+    const st = packetTap.status;
+    text('ptap-status', st ? (st.text ?? t(st.key)) : '');
+    $('ptap-status').classList.toggle('is-error', st?.kind === 'error');
+    $('ptap-status').classList.toggle('is-success', st?.kind === 'success');
+  }
+
+  async function loadPacketTap() {
+    const state = packetTap;
+    const id = activeId;
+    if (!state || id == null) return;
+    state.busy = true;
+    setPacketTapStatus('ptap.loading');
+    const params = new URLSearchParams({
+      limit: '100',
+      dir: state.dir,
+      include_skipped: String($('ptap-include-skipped').checked),
+    });
+    const channel = $('ptap-filter-channel').value.trim();
+    if (channel) params.set('channel', channel);
+    try {
+      const data = await apiFetch(instanceUrl(id, `/packet-tap?${params}`));
+      if (packetTap !== state || activeId !== id) return;
+      state.stats = asObject(data?.stats) ? data.stats : null;
+      state.entries = Array.isArray(data?.entries) ? data.entries : [];
+      setPacketTapStatus(null);
+      renderPacketTap();
+    } catch (error) {
+      if (packetTap === state && activeId === id) {
+        setPacketTapStatus(null, 'error', error?.data?.error || errorMessage(error) || t('ptap.load_failed'));
+      }
+    } finally {
+      if (packetTap === state) state.busy = false;
+    }
+  }
+
+  async function clearPacketTap() {
+    const state = packetTap;
+    const id = activeId;
+    if (!state || state.busy || id == null) return;
+    state.busy = true;
+    $('btn-ptap-clear').disabled = true;
+    try {
+      await apiMutateWithPin(instanceUrl(id, '/packet-tap/clear'), {}, id);
+      if (packetTap !== state || activeId !== id) return;
+      showToast('success', t('ptap.cleared'));
+      await loadPacketTap();
+    } finally {
+      if (packetTap === state) {
+        state.busy = false;
+        $('btn-ptap-clear').disabled = false;
+      }
+    }
+  }
+
+  function renderPacketTap() {
+    if (!packetTap) return;
+    const inst = getActiveInstance();
+    text('ptap-instance-badge', inst ? `${inst.name} (${inst.id})` : (activeId || '—'));
+
+    for (const dir of ['all', 's2c', 'c2s']) {
+      const btn = $(`btn-ptap-dir-${dir}`);
+      const selected = packetTap.dir === dir;
+      btn.classList.toggle('is-active', selected);
+      btn.setAttribute('aria-pressed', String(selected));
+    }
+
+    const stats = packetTap.stats || {};
+    const rxPkts = Number(stats.total_rx) || 0;
+    const txPkts = Number(stats.total_tx) || 0;
+    const skippedPkts = Number(stats.skipped_rx) || 0;
+    const rxBytes = Number(stats.bytes_rx) || 0;
+    const txBytes = Number(stats.bytes_tx) || 0;
+    const skippedBytes = Number(stats.bytes_skipped) || 0;
+    const pct = rxBytes > 0 ? Math.round((100 * skippedBytes) / rxBytes) : 0;
+    text('ptap-stat-rx', t('ptap.stat_rx', { packets: rxPkts, bytes: formatByteSize(rxBytes) }));
+    text('ptap-stat-tx', t('ptap.stat_tx', { packets: txPkts, bytes: formatByteSize(txBytes) }));
+    text('ptap-stat-skipped', t('ptap.stat_skipped', { packets: skippedPkts, bytes: formatByteSize(skippedBytes), pct }));
+    text('ptap-stat-buffer', t('ptap.stat_buffer', { buffered: stats.buffered ?? 0, capacity: stats.capacity ?? 256 }));
+
+    const chanObj = asObject(stats.channel_counts) ? stats.channel_counts : {};
+    const topChans = Object.entries(chanObj)
+      .sort((a, b) => (Number(b[1]) - Number(a[1])) || a[0].localeCompare(b[0]))
+      .slice(0, 8);
+    const activeChannel = $('ptap-filter-channel').value.trim();
+    if (topChans.length) {
+      const chips = [create('span', 'mc-ptap-chan-title', t('ptap.top_channels'))];
+      for (const [chan, count] of topChans) {
+        const chip = create('button', `mc-btn mc-btn-sm mc-ptap-chan-chip${activeChannel === chan ? ' is-active' : ''}`, `${chan} ×${count}`);
+        chip.type = 'button';
+        chip.addEventListener('click', () => {
+          $('ptap-filter-channel').value = $('ptap-filter-channel').value.trim() === chan ? '' : chan;
+          loadPacketTap();
+        });
+        chips.push(chip);
+      }
+      $('ptap-channels-bar').replaceChildren(...chips);
+    } else {
+      $('ptap-channels-bar').replaceChildren(create('span', 'mc-form-note', t('ptap.no_channels')));
+    }
+
+    const ordered = [...packetTap.entries].reverse();
+    const rows = ordered.map((entry) => {
+      const tr = create('tr', entry.skipped ? 'is-skipped' : '');
+      const tdSeq = create('td', 'mc-ptap-cell-mono', String(entry.seq ?? '—'));
+      const tdDir = create('td');
+      tdDir.append(alertBadge(entry.dir === 'c2s' ? 'C2S' : 'S2C', entry.dir === 'c2s' ? 'gold' : 'emerald'));
+      const tdPkt = create('td', 'mc-ptap-cell-mono');
+      tdPkt.append(create('code', null, entry.packet_hex || '0x00'));
+      const tdSize = create('td', 'mc-ptap-cell-mono', formatByteSize(entry.size));
+      const tdState = create('td');
+      tdState.append(alertBadge(
+        t(entry.skipped ? 'ptap.state_skipped' : 'ptap.state_kept'),
+        entry.skipped ? 'muted' : 'emerald',
+      ));
+      const tdChan = create('td', 'mc-ptap-cell-mono');
+      if (entry.channel) tdChan.append(create('code', null, entry.channel));
+      else tdChan.textContent = '—';
+      const tdDisc = create('td', 'mc-ptap-cell-mono');
+      if (entry.discriminator != null) {
+        tdDisc.append(create('code', null, `0x${Number(entry.discriminator).toString(16).toUpperCase().padStart(2, '0')}`));
+      } else {
+        tdDisc.textContent = '—';
+      }
+      tr.append(tdSeq, tdDir, tdPkt, tdSize, tdState, tdChan, tdDisc);
+      return tr;
+    });
+    $('ptap-entries-body').replaceChildren(...rows);
+    visible('ptap-empty', !rows.length && !packetTap.busy);
+  }
+
+  function bindPacketTapControls() {
+    click(['btn-open-packet-tap', 'drawer-btn-packet-tap', 'btn-ops-open-packet-tap'], openPacketTap);
+    click(['btn-close-packet-tap'], closePacketTap);
+    click(['btn-ptap-refresh'], () => loadPacketTap());
+    click(['btn-ptap-clear'], () => { clearPacketTap().catch(reportError); });
+    on('packet-tap-modal', 'click', (event) => {
+      if (event.target === $('packet-tap-modal')) closePacketTap();
+    });
+    on('ptap-dir-group', 'click', (event) => {
+      const button = event.target.closest('button[value]');
+      if (!button || !packetTap || packetTap.dir === button.value) return;
+      packetTap.dir = button.value;
+      renderPacketTap();
+      loadPacketTap();
+    });
+    on('ptap-include-skipped', 'change', () => loadPacketTap());
+    on('ptap-filter-channel', 'change', () => loadPacketTap());
+    on('ptap-filter-channel', 'keydown', (event) => {
+      if (event.key === 'Enter' && !event.isComposing) {
+        event.preventDefault();
+        loadPacketTap();
+      }
+    });
   }
 
   function openOps() {
@@ -3113,12 +3831,23 @@
     });
     bindAlertsControls();
     bindOpsControls();
+    bindWaypointsControls();
+    bindPacketTapControls();
+    click(['btn-top-ping', 'btn-ping-instance', 'drawer-btn-ping'], run(pingActiveInstance));
+    click(['btn-close-inst-ping'], dismissInstancePing);
+    click(['btn-test-add-server'], run(() => testModalServer('add')));
+    click(['btn-test-edit-server'], run(() => testModalServer('edit')));
     click(['btn-telemetry-players'], () => setPlayersPopover(!playersPopoverOpen));
     click(['btn-close-players-popover'], () => setPlayersPopover(false));
+    click(['btn-telemetry-nearby'], () => setNearbyPopover(!nearbyPopoverOpen));
+    click(['btn-close-nearby-popover'], () => setNearbyPopover(false));
     click(['btn-telemetry-respawn'], run(triggerRespawn));
     document.addEventListener('click', (event) => {
-      if (playersPopoverOpen && !event.target.closest?.('.mc-players-popover-wrap')) {
+      if (playersPopoverOpen && !event.target.closest?.('#telemetry-players-popover, #btn-telemetry-players')) {
         setPlayersPopover(false);
+      }
+      if (nearbyPopoverOpen && !event.target.closest?.('#telemetry-nearby-popover, #btn-telemetry-nearby')) {
+        setNearbyPopover(false);
       }
     });
     click(['btn-logout', 'drawer-btn-logout'], run(logout));
@@ -3234,8 +3963,11 @@
           else closeAlerts();
         }
         else if (isVisible('ops-modal')) closeOps();
+        else if (isVisible('packet-tap-modal')) closePacketTap();
+        else if (isVisible('waypoints-modal')) closeWaypoints();
         else if (isVisible('about-modal')) closeAbout();
         else if (playersPopoverOpen) setPlayersPopover(false);
+        else if (nearbyPopoverOpen) setNearbyPopover(false);
         else if (isVisible('ms-auth-modal')) visible('ms-auth-modal', false);
         else if (isVisible('edit-instance-modal')) cancelEditInstance();
         else if (isVisible('add-instance-modal')) cancelAddInstance();

@@ -116,6 +116,7 @@
       <span class="mc-badge" data-part="sync-status"></span>
       <span class="mc-badge" data-part="space"></span>
       <span class="mc-badge" data-part="claimable"></span>
+      <span class="mc-badge" data-part="repeat-summary" hidden></span>
       <input type="search" data-part="search" aria-label="Search quests..." data-i18n-aria="quest.search" placeholder="Search quests..." data-i18n-placeholder="quest.search">
       <label><input type="checkbox" data-part="only"> <span data-i18n="quest.only_claimable">Claimable only</span></label>
       <label data-part="auto-choice-wrap"><input type="checkbox" data-part="auto-choice" checked> <span data-i18n="quest.auto_choice">Auto-pick choice rewards</span></label>
@@ -141,6 +142,7 @@
       <span class="mc-badge" data-part="sync-status"></span>
       <span class="mc-badge" data-part="space"></span>
       <span class="mc-badge" data-part="claimable"></span>
+      <span class="mc-badge" data-part="repeat-summary" hidden></span>
       <button type="button" class="mc-btn" data-action="sync" data-write data-i18n="quest.sync">Sync</button>
       <button type="button" class="mc-btn" data-action="detect" data-write data-i18n="quest.detect">Detect</button>
       <button type="button" class="mc-btn mc-btn-primary" data-action="claim-all" data-write data-i18n="quest.claim_chapter">Claim Chapter</button>
@@ -295,6 +297,7 @@
     const views = {};
     const items = new WeakMap();
     const actionData = new WeakMap();
+    const questRepeatBadges = new WeakMap();
     let tooltipOwner = null;
     let active = null;
     let activeId = null;
@@ -465,6 +468,7 @@
 
       const view = {
         key, apiKey, root, gate, gateText, modeButton, body, notice, data: null, live: {},
+        dataSyncedAtSec: 0, liveSyncedAtSec: 0,
         generation: 0, seq: 0, revision: 0, controller: null, filterTimer: null, wsTimer: null,
         loadingTimer: null, loadingShown: false, progressTimer: null, progressShown: false,
         dirty: true, pending: null, error: '', page: 0,
@@ -639,9 +643,14 @@
           }
           view.loadedChapter = view.chapter;
         }
+        const fetchedAt = Date.now() / 1000;
         view.data = data;
+        view.dataSyncedAtSec = fetchedAt;
         if (view.apiKey === 'quests') syncPresetSnapshot(view, data);
-        if (view.revision === revision) view.live = {};
+        if (view.revision === revision) {
+          view.live = {};
+          view.liveSyncedAtSec = fetchedAt;
+        }
         syncBadges(view);
         publishBadges();
         const targets = view.key === 'vending' ? loadMissingTargets(view, data, get, current) : null;
@@ -1229,6 +1238,103 @@
       visible(view.root.querySelector('[data-action="more"]'), end < total);
     }
 
+    function formatQuestCooldown(seconds) {
+      const total = Math.max(0, Math.ceil(Number(seconds) || 0));
+      if (total >= 86400) {
+        const days = Math.floor(total / 86400);
+        const hours = Math.floor((total % 86400) / 3600);
+        return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
+      }
+      if (total >= 3600) {
+        const hours = Math.floor(total / 3600);
+        const mins = Math.floor((total % 3600) / 60);
+        return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
+      }
+      if (total >= 60) {
+        const mins = Math.floor(total / 60);
+        const secs = total % 60;
+        return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
+      }
+      return `${total}s`;
+    }
+
+    function questRepeatRemaining(quest, syncedAtSec = 0, nowSec = Date.now() / 1000) {
+      if (!quest || !quest.repeatable) return null;
+      if (Number.isFinite(quest.next_claim_at) && quest.next_claim_at > 0) {
+        const targetSec = quest.next_claim_at > 1e11 ? quest.next_claim_at / 1000 : quest.next_claim_at;
+        return Math.max(0, Math.ceil(targetSec - nowSec));
+      }
+      if (Number.isFinite(quest.repeat_cooldown_seconds) && quest.repeat_cooldown_seconds > 0) {
+        const elapsed = Number.isFinite(syncedAtSec) && syncedAtSec > 0 ? Math.max(0, nowSec - syncedAtSec) : 0;
+        return Math.max(0, Math.ceil(quest.repeat_cooldown_seconds - elapsed));
+      }
+      return 0;
+    }
+
+    function updateQuestRepeatBadge(node, quest, syncedAtSec, nowSec = Date.now() / 1000) {
+      const rem = questRepeatRemaining(quest, syncedAtSec, nowSec);
+      if (rem === null) {
+        visible(node, false);
+        return node;
+      }
+      const state = rem > 0 ? 'cooldown' : 'ready';
+      const text = rem > 0
+        ? t('quest.repeat_cooldown', { time: formatQuestCooldown(rem) })
+        : t('quest.repeat_ready');
+      if (node.textContent !== text || node.dataset.repeatBadge !== state) {
+        badge(node, text, rem > 0 ? 'gold' : 'emerald');
+        node.classList.add('mc-quest-repeat-badge');
+        node.dataset.repeatBadge = state;
+      }
+      return node;
+    }
+
+    function questRepeatBadge(quest, syncedAtSec = 0) {
+      const node = el('span');
+      const originSec = Number.isFinite(syncedAtSec) && syncedAtSec > 0 ? syncedAtSec : Date.now() / 1000;
+      questRepeatBadges.set(node, { quest, syncedAtSec: originSec });
+      return updateQuestRepeatBadge(node, quest, originSec);
+    }
+
+    function renderQuestSummaryRepeat(view, data, nowSec = Date.now() / 1000) {
+      const part = view.parts['repeat-summary'];
+      if (!part) return;
+      const count = Number(data?.repeatable_cooldown_count) || 0;
+      if (count <= 0 || data?.next_repeat_ready_in == null) {
+        part.removeAttribute('title');
+        delete part.dataset.repeatState;
+        visible(part, false);
+        return;
+      }
+      const syncedAt = view.live && Object.prototype.hasOwnProperty.call(view.live, 'next_repeat_ready_in')
+        ? view.liveSyncedAtSec
+        : view.dataSyncedAtSec;
+      const elapsed = Number.isFinite(syncedAt) && syncedAt > 0 ? Math.max(0, nowSec - syncedAt) : 0;
+      const rem = Math.max(0, Math.ceil((Number(data.next_repeat_ready_in) || 0) - elapsed));
+      const state = rem > 0 ? 'cooldown' : 'ready';
+      const text = rem > 0
+        ? t('quest.repeat_summary', { time: formatQuestCooldown(rem) })
+        : t('quest.repeat_summary_ready');
+      const title = t('quest.repeat_summary_title', { count });
+      if (part.textContent !== text || part.dataset.repeatState !== state) {
+        badge(part, text, rem > 0 ? 'gold' : 'emerald');
+        part.dataset.repeatState = state;
+      } else {
+        visible(part, true);
+      }
+      if (part.title !== title) part.title = title;
+    }
+
+    function renderQuestRepeatClock(view) {
+      if (!view || !usable(view)) return;
+      const nowSec = Date.now() / 1000;
+      renderQuestSummaryRepeat(view, snapshot(view), nowSec);
+      for (const node of view.root.querySelectorAll('[data-repeat-badge]')) {
+        const meta = questRepeatBadges.get(node);
+        if (meta) updateQuestRepeatBadge(node, meta.quest, meta.syncedAtSec, nowSec);
+      }
+    }
+
     function renderQuestSummary(view, data) {
       renderQuestPresetBar(view);
       const isOnline = active?.in_game === 'online' || active?.in_game === true;
@@ -1243,6 +1349,7 @@
       }
       badge(view.parts.space, t('inv.space', { count: shown(data.free_slots) }));
       badge(view.parts.claimable, t('quest.claimable_badge', { count: shown(data.claimable_count) }), data.claimable_count > 0 ? 'emerald' : '');
+      renderQuestSummaryRepeat(view, data);
     }
 
     function renderQuests(view, data, full) {
@@ -1286,6 +1393,7 @@
         : quest.can_claim ? [t('quest.status_claimable'), 'emerald']
           : quest.completed ? [t('quest.status_completed'), 'gold'] : [t('quest.status_incomplete'), 'muted'];
       header.append(badge(el('span'), status, tone), mcText('strong', quest.name, 'mc-quest-title'));
+      if (quest.repeatable) header.append(questRepeatBadge(quest, views.quests?.dataSyncedAtSec));
       card.append(header);
       if (quest.desc) card.append(mcText('p', quest.desc, 'mc-quest-desc'));
       const rewards = questRewards(quest);
@@ -2903,6 +3011,7 @@
       const labels = el('div', 'mc-q2d-details');
       labels.append(mcText('strong', quest.name), badge(el('span'), status, tone));
       if (quest.is_main) labels.append(badge(el('span'), t('quest.main_quest'), 'gold'));
+      if (quest.repeatable) labels.append(questRepeatBadge(quest, view.dataSyncedAtSec));
       title.append(questVisual(quest), labels);
       const details = [title, el('div', 'mc-q2d-progress',
         t('quest.2d_tasks_progress', { done: quest.completed_task_count ?? 0, total: quest.task_count ?? quest.tasks_count ?? 0 }))];
@@ -3682,6 +3791,9 @@
     }, { apiKey: 'quests' });
     if (quests2d) setupQuestCanvas(quests2d);
     for (const view of questViews()) setupQuestPresetBar(view);
+    setInterval(() => {
+      if (tab === 'quests' || tab === 'quests-2d') renderQuestRepeatClock(views[tab]);
+    }, 1000);
     const editor = setupPresetEditor();
 
     const vending = mount('vending', vendingShell, {
@@ -3766,6 +3878,7 @@
         clearVisualTimers(view);
         Object.assign(view, {
           data: null, live: {}, pending: null, dirty: true, error: '', selected: null,
+          dataSyncedAtSec: 0, liveSyncedAtSec: 0,
           container: null, containerPending: false,
         });
         if (view.canvas) {
@@ -3868,6 +3981,7 @@
         }
 
         Object.assign(view.live, data);
+        view.liveSyncedAtSec = Date.now() / 1000;
         syncBadges(view);
         publishBadges();
         if (tab === view.key) {

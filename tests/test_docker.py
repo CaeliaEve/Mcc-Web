@@ -15,6 +15,10 @@ EXPECTED_ENV_VARS = (
     "MCC_MS_CLIENT_ID",
     "MCC_GTNH_CATALOG_DB",
     "MCC_GTNH_ICONS_TAR",
+    "MCC_MC_PROXY",
+    "MCC_AUTH_PROXY",
+    "MCC_DNS_SERVERS",
+    "MCC_DISABLE_SRV",
     "MCC_NOTIFY_PROXY",
     "MCC_TELEGRAM_API_BASE",
     "MCC_DISCORD_API_BASE",
@@ -154,6 +158,7 @@ class DockerPackagingTests(unittest.TestCase):
             "audit_log.jsonl",
             "afk_config.json",
             "vending_auto_buy.json",
+            "waypoints.json",
             "*.mcc-backup.json",
         )
         for entry in sensitive_runtime_files:

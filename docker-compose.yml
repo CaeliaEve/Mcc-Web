@@ -22,6 +22,11 @@ services:
       # MCC_DEFAULT_AUTH_URL: https://skin.example.com/api/yggdrasil
       # 可选：自定义通过 Mojang 审核的 Microsoft Azure Client ID
       # MCC_MS_CLIENT_ID: your-azure-client-id
+      # 可选：Minecraft 游戏连接 / 认证出口代理与 DNS SRV 解析配置（仅宿主机运维层配置）
+      # MCC_MC_PROXY: socks5h://host.docker.internal:1080
+      # MCC_AUTH_PROXY: http://host.docker.internal:7890
+      # MCC_DNS_SERVERS: 127.0.0.1:53,[::1]:53
+      # MCC_DISABLE_SRV: "false"
       # 可选：告警通知出口代理 / 反代基地址（仅宿主机运维层配置，不暴露给前端）
       # MCC_NOTIFY_PROXY: http://host.docker.internal:7890
       # MCC_TELEGRAM_API_BASE: https://tg-relay.example.com

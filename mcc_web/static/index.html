@@ -26,6 +26,7 @@
         <span id="top-active-server">—</span>
         <span id="top-active-dim" class="mc-badge">DIM 0</span>
         <span id="top-status-badge" class="mc-badge mc-badge-offline" data-i18n="status.offline">Offline</span>
+        <button id="btn-top-ping" class="mc-btn mc-btn-sm" type="button" data-i18n="ping.btn" disabled>Ping</button>
       </div>
       <div class="mc-mode-switch" role="group" aria-label="Mode switch" data-i18n-aria="nav.mode_switch">
         <button id="btn-mode-afk" class="mc-mode-btn" type="button" data-mode="afk" data-i18n="mode.afk">AFK Mode</button>
@@ -69,6 +70,7 @@
           <div class="mc-stat-strip">
             <button id="btn-start" class="mc-btn mc-btn-primary" type="button" data-i18n="sidebar.start">Start</button>
             <button id="btn-stop" class="mc-btn mc-btn-danger" type="button" data-i18n="sidebar.stop">Stop</button>
+            <button id="btn-ping-instance" class="mc-btn" type="button" data-i18n="ping.btn" disabled>Ping</button>
           </div>
         </section>
 
@@ -88,9 +90,11 @@
           <div class="mc-sidebar-about-meta">
             <img class="mc-pixel-art" src="/static/logo.svg" width="16" height="16" alt="">
             <strong>MCC-web</strong>
-            <span class="mc-badge">v0.5.0</span>
+            <span class="mc-badge">v0.6.0</span>
           </div>
           <div class="mc-sidebar-about-actions">
+            <button id="btn-open-waypoints" class="mc-btn mc-btn-sm" type="button" aria-haspopup="dialog" aria-controls="waypoints-modal" data-i18n="sidebar.waypoints" disabled>Waypoints</button>
+            <button id="btn-open-packet-tap" class="mc-btn mc-btn-sm" type="button" aria-haspopup="dialog" aria-controls="packet-tap-modal" data-i18n="sidebar.packet_tap" disabled>Packet Tap</button>
             <button id="btn-open-alerts" class="mc-btn mc-btn-sm" type="button" aria-haspopup="dialog" aria-controls="alerts-modal" data-i18n="sidebar.alerts" disabled>Alerts</button>
             <button id="btn-open-ops" class="mc-btn mc-btn-sm" type="button" aria-haspopup="dialog" aria-controls="ops-modal" data-i18n="sidebar.ops" disabled>Backup &amp; Audit</button>
             <button id="btn-open-about" class="mc-btn mc-btn-sm" type="button" aria-haspopup="dialog" data-i18n="sidebar.about">About / GitHub</button>
@@ -135,6 +139,15 @@
           <button id="btn-dismiss-auth-banner" class="mc-btn mc-btn-sm" type="button" data-i18n="ms.banner_dismiss">Dismiss</button>
         </div>
 
+        <div id="inst-ping-card" class="mc-subpanel mc-ping-card hidden" role="region" aria-label="Server status probe" data-i18n-aria="ping.card_aria" hidden>
+          <div class="mc-ping-card-top">
+            <div id="inst-ping-badges" class="mc-ping-badges"></div>
+            <button id="btn-close-inst-ping" class="mc-btn mc-btn-sm mc-btn-icon" type="button" aria-label="Close" data-i18n-aria="common.close">×</button>
+          </div>
+          <div id="inst-ping-motd" class="mc-ping-motd hidden" hidden></div>
+          <div id="inst-ping-players" class="mc-ping-sample hidden" hidden></div>
+        </div>
+
         <div id="telemetry-bar" class="mc-telemetry-bar" role="region" aria-label="Survival Telemetry" data-i18n-aria="telemetry.bar_aria">
           <div class="mc-telemetry-meters">
             <div class="mc-telemetry-pill is-hp" title="Health" data-i18n-title="telemetry.hp">
@@ -151,6 +164,19 @@
             <span id="telemetry-tps-badge" class="mc-badge is-muted" title="Estimated TPS" data-i18n-title="telemetry.tps">TPS —</span>
           </div>
           <div class="mc-telemetry-actions">
+            <div class="mc-players-popover-wrap mc-nearby-popover-wrap">
+              <button id="btn-telemetry-nearby" class="mc-btn mc-btn-sm" type="button" aria-expanded="false" aria-controls="telemetry-nearby-popover">
+                <span data-i18n="telemetry.nearby">Nearby</span> <strong id="telemetry-nearby-count">0</strong>
+              </button>
+              <div id="telemetry-nearby-popover" class="mc-players-popover mc-nearby-popover hidden" role="dialog" aria-labelledby="telemetry-nearby-title" hidden>
+                <header class="mc-players-popover-header">
+                  <strong id="telemetry-nearby-title" data-i18n="telemetry.nearby_title">Nearby Players Radar</strong>
+                  <button id="btn-close-nearby-popover" class="mc-btn mc-btn-sm mc-btn-icon" type="button" aria-label="Close" data-i18n-aria="common.close">×</button>
+                </header>
+                <ul id="telemetry-nearby-list" class="mc-players-list" role="list"></ul>
+                <p id="telemetry-nearby-empty" class="mc-form-note hidden" data-i18n="telemetry.nearby_empty" hidden>No other players in entity range.</p>
+              </div>
+            </div>
             <div class="mc-players-popover-wrap">
               <button id="btn-telemetry-players" class="mc-btn mc-btn-sm" type="button" aria-expanded="false" aria-controls="telemetry-players-popover">
                 <span data-i18n="telemetry.players">Players</span> <strong id="telemetry-players-count">0</strong>
@@ -350,6 +376,7 @@
       <div class="mc-stat-strip">
         <button id="drawer-btn-start" class="mc-btn mc-btn-primary mc-btn-sm" type="button" data-i18n="sidebar.start">Start</button>
         <button id="drawer-btn-stop" class="mc-btn mc-btn-danger mc-btn-sm" type="button" data-i18n="sidebar.stop">Stop</button>
+        <button id="drawer-btn-ping" class="mc-btn mc-btn-sm" type="button" data-i18n="ping.btn" disabled>Ping</button>
       </div>
       <div class="mc-mode-switch" role="group" aria-label="Mode switch" data-i18n-aria="nav.mode_switch">
         <button id="drawer-btn-mode-afk" class="mc-mode-btn" type="button" data-i18n="mode.afk">AFK Mode</button>
@@ -361,6 +388,8 @@
       <button id="drawer-btn-theme" class="mc-btn mc-btn-sm mc-theme-btn" type="button">Dark ⇄ Classic</button>
       <button id="drawer-btn-auth" class="mc-btn mc-btn-sm" type="button" data-i18n="top.auth">Auth</button>
       <button id="drawer-btn-change-password" class="mc-btn mc-btn-sm" type="button" aria-haspopup="dialog" data-i18n="top.change_password" disabled>Password</button>
+      <button id="drawer-btn-waypoints" class="mc-btn mc-btn-sm" type="button" aria-haspopup="dialog" aria-controls="waypoints-modal" data-i18n="sidebar.waypoints" disabled>Waypoints</button>
+      <button id="drawer-btn-packet-tap" class="mc-btn mc-btn-sm" type="button" aria-haspopup="dialog" aria-controls="packet-tap-modal" data-i18n="sidebar.packet_tap" disabled>Packet Tap</button>
       <button id="drawer-btn-alerts" class="mc-btn mc-btn-sm" type="button" aria-haspopup="dialog" aria-controls="alerts-modal" data-i18n="sidebar.alerts" disabled>Alerts</button>
       <button id="drawer-btn-ops" class="mc-btn mc-btn-sm" type="button" aria-haspopup="dialog" aria-controls="ops-modal" data-i18n="sidebar.ops" disabled>Backup &amp; Audit</button>
       <button id="drawer-btn-about" class="mc-btn mc-btn-sm" type="button" aria-haspopup="dialog" data-i18n="sidebar.about">About / GitHub</button>
@@ -436,7 +465,11 @@
                 <label for="add-inst-port" data-i18n="inst.port">Port</label>
                 <input id="add-inst-port" class="mc-input" type="number" name="port" value="25565" min="1" max="65535">
               </div>
+              <div class="mc-field mc-server-ping-action">
+                <button id="btn-test-add-server" class="mc-btn mc-btn-sm" type="button" data-i18n="ping.test_btn">Test</button>
+              </div>
             </div>
+            <div id="add-inst-ping-result" class="mc-ping-inline hidden" role="status" hidden></div>
             <p id="add-inst-host-hint" class="mc-form-note" data-i18n="inst.host_hint">Supports host:port and IPv6. Use [address]:port for IPv6 with port.</p>
           </section>
 
@@ -556,7 +589,11 @@
                 <label for="edit-inst-port" data-i18n="inst.port">Port</label>
                 <input id="edit-inst-port" class="mc-input" type="number" name="port" value="25565" min="1" max="65535">
               </div>
+              <div class="mc-field mc-server-ping-action">
+                <button id="btn-test-edit-server" class="mc-btn mc-btn-sm" type="button" data-i18n="ping.test_btn">Test</button>
+              </div>
             </div>
+            <div id="edit-inst-ping-result" class="mc-ping-inline hidden" role="status" hidden></div>
             <p class="mc-form-note" data-i18n="inst.host_hint">Supports host:port and IPv6. Use [address]:port for IPv6 with port.</p>
           </section>
 
@@ -684,7 +721,7 @@
           <div class="mc-about-summary">
             <div class="mc-about-title-row">
               <h2 id="about-title" class="mc-about-title">MCC-web</h2>
-              <span class="mc-about-tag">v0.5.0</span>
+              <span class="mc-about-tag">v0.6.0</span>
               <span class="mc-about-tag is-license">GPL-3.0</span>
             </div>
             <p class="mc-about-desc" data-i18n="about.desc">Lightweight pure-Python headless client &amp; Web console for Minecraft 1.7.10 Forge / GTNH</p>
@@ -814,7 +851,12 @@
             </div>
             <fieldset class="mc-alert-fieldset">
               <legend data-i18n="alerts.events">Events</legend>
-              <div id="alert-ch-events" class="mc-alert-events-grid"></div>
+              <div id="alert-ch-events" class="mc-alert-events-grid">
+                <label class="mc-field mc-alert-option">
+                  <input id="alert-ev-nearby-player" class="mc-checkbox" type="checkbox" value="nearby_player">
+                  <span data-i18n="alerts.event.nearby_player">Nearby Player Radar</span>
+                </label>
+              </div>
               <div id="alert-ch-keywords-wrap" class="mc-field hidden" hidden>
                 <label for="alert-ch-keywords" data-i18n="alerts.keywords">Chat keywords</label>
                 <textarea id="alert-ch-keywords" class="mc-input" rows="2" aria-describedby="alert-ch-keywords-hint"></textarea>
@@ -997,7 +1039,10 @@
     <section class="mc-modal mc-modal-ops" role="dialog" aria-modal="true" aria-labelledby="ops-title">
       <header class="mc-panel-header">
         <h2 id="ops-title" class="mc-panel-title" data-i18n="ops.title">Backup &amp; Audit</h2>
-        <button id="btn-close-ops" class="mc-btn mc-btn-sm" type="button" data-i18n="common.close">Close</button>
+        <div class="mc-hud-actions">
+          <button id="btn-ops-open-packet-tap" class="mc-btn mc-btn-sm" type="button" aria-haspopup="dialog" aria-controls="packet-tap-modal" data-i18n="sidebar.packet_tap">Packet Tap</button>
+          <button id="btn-close-ops" class="mc-btn mc-btn-sm" type="button" data-i18n="common.close">Close</button>
+        </div>
       </header>
       <div id="ops-tabs" class="mc-alerts-tabs" role="tablist" aria-labelledby="ops-title">
         <button id="btn-ops-tab-backup" class="mc-tab is-active" type="button" role="tab" aria-selected="true" aria-controls="ops-panel-backup">
@@ -1061,6 +1106,8 @@
             <option value="vending" data-i18n="ops.audit_cat_vending">Vending</option>
             <option value="container" data-i18n="ops.audit_cat_container">Container</option>
             <option value="backup" data-i18n="ops.audit_cat_backup">Backup</option>
+            <option value="waypoint" data-i18n="sidebar.waypoints">Waypoints</option>
+            <option value="packet_tap" data-i18n="sidebar.packet_tap">Packet Tap</option>
             <option value="telegram" data-i18n="ops.audit_cat_telegram">Telegram Bot</option>
           </select>
           <select id="ops-audit-instance" class="mc-select" aria-label="Filter by instance" data-i18n-aria="ops.audit_filter_instance">
@@ -1071,6 +1118,138 @@
         <ul id="ops-audit-list" class="mc-audit-list" role="list"></ul>
         <p id="ops-audit-empty" class="mc-alert-empty hidden" data-i18n="ops.audit_empty" hidden>No audit entries recorded yet.</p>
       </section>
+    </section>
+  </div>
+
+  <div id="waypoints-modal" class="mc-modal-backdrop hidden" hidden>
+    <section class="mc-modal mc-modal-waypoints" role="dialog" aria-modal="true" aria-labelledby="waypoints-title">
+      <header class="mc-panel-header">
+        <div class="mc-wp-header-title">
+          <h2 id="waypoints-title" class="mc-panel-title" data-i18n="wp.title">Waypoints &amp; Deaths</h2>
+          <span id="waypoints-instance-badge" class="mc-badge is-muted"></span>
+        </div>
+        <div class="mc-hud-actions">
+          <button id="btn-waypoints-refresh" class="mc-btn mc-btn-sm" type="button" data-i18n="alerts.refresh">Refresh</button>
+          <button id="btn-close-waypoints" class="mc-btn mc-btn-sm" type="button" data-i18n="common.close">Close</button>
+        </div>
+      </header>
+      <div id="waypoints-seed-bar" class="mc-subpanel mc-wp-seed-bar">
+        <span class="mc-wp-seed-label" data-i18n="wp.seed_label">World Seed</span>
+        <code id="waypoints-seed-value" class="mc-wp-seed-val" data-i18n="wp.seed_uncaptured">Not captured — send /seed when permitted</code>
+        <button id="btn-copy-seed" class="mc-btn mc-btn-sm hidden" type="button" data-i18n="wp.copy_seed" hidden>Copy Seed</button>
+      </div>
+      <form id="waypoints-form" class="mc-subpanel mc-wp-form" method="post" novalidate>
+        <h3 class="mc-panel-title" data-i18n="wp.add_title">Quick Save Waypoint</h3>
+        <div class="mc-wp-form-row">
+          <div class="mc-field">
+            <label for="wp-input-label" data-i18n="wp.label">Label</label>
+            <input id="wp-input-label" class="mc-input" type="text" maxlength="120" placeholder="e.g. Mica Vein / Main Base" data-i18n-placeholder="wp.label_placeholder" required>
+          </div>
+          <div class="mc-field">
+            <label for="wp-input-category" data-i18n="wp.category">Category</label>
+            <select id="wp-input-category" class="mc-select">
+              <option value="custom" data-i18n="wp.cat_custom">Custom</option>
+              <option value="vein" data-i18n="wp.cat_vein">Vein</option>
+              <option value="machine" data-i18n="wp.cat_machine">Machine</option>
+              <option value="vending" data-i18n="wp.cat_vending">Vending</option>
+              <option value="death" data-i18n="wp.cat_death">Death</option>
+            </select>
+          </div>
+          <div class="mc-field">
+            <label for="wp-input-note" data-i18n="wp.note">Note (optional)</label>
+            <input id="wp-input-note" class="mc-input" type="text" maxlength="500" placeholder="Optional tier, ore mix, or memo" data-i18n-placeholder="wp.note_placeholder">
+          </div>
+        </div>
+        <div class="mc-coordinate-row mc-wp-coords-row">
+          <div class="mc-field">
+            <label for="wp-input-dim" data-i18n="wp.dim">Dim</label>
+            <input id="wp-input-dim" class="mc-input" type="number" step="1" placeholder="0">
+          </div>
+          <div class="mc-field">
+            <label for="wp-input-x">X</label>
+            <input id="wp-input-x" class="mc-input" type="number" step="1">
+          </div>
+          <div class="mc-field">
+            <label for="wp-input-y">Y</label>
+            <input id="wp-input-y" class="mc-input" type="number" step="1">
+          </div>
+          <div class="mc-field">
+            <label for="wp-input-z">Z</label>
+            <input id="wp-input-z" class="mc-input" type="number" step="1">
+          </div>
+        </div>
+        <div class="mc-wp-form-footer">
+          <p id="waypoints-pos-hint" class="mc-form-note"></p>
+          <button id="btn-save-waypoint" class="mc-btn mc-btn-primary mc-btn-sm" type="submit" data-i18n="wp.save_btn">+ Save Waypoint</button>
+        </div>
+        <p id="waypoints-form-error" class="mc-form-error" role="alert"></p>
+      </form>
+      <div id="waypoints-filter-tabs" class="mc-wp-filters" role="group" aria-label="Waypoint category filter" data-i18n-aria="wp.filter_aria">
+        <button id="btn-wp-cat-all" class="mc-btn mc-btn-sm is-active" type="button" data-wp-cat="" aria-pressed="true" data-i18n="wp.cat_all">All</button>
+        <button id="btn-wp-cat-death" class="mc-btn mc-btn-sm" type="button" data-wp-cat="death" aria-pressed="false" data-i18n="wp.cat_death">Death</button>
+        <button id="btn-wp-cat-vein" class="mc-btn mc-btn-sm" type="button" data-wp-cat="vein" aria-pressed="false" data-i18n="wp.cat_vein">Vein</button>
+        <button id="btn-wp-cat-machine" class="mc-btn mc-btn-sm" type="button" data-wp-cat="machine" aria-pressed="false" data-i18n="wp.cat_machine">Machine</button>
+        <button id="btn-wp-cat-vending" class="mc-btn mc-btn-sm" type="button" data-wp-cat="vending" aria-pressed="false" data-i18n="wp.cat_vending">Vending</button>
+        <button id="btn-wp-cat-custom" class="mc-btn mc-btn-sm" type="button" data-wp-cat="custom" aria-pressed="false" data-i18n="wp.cat_custom">Custom</button>
+      </div>
+      <p id="waypoints-status" class="mc-alerts-status" role="status"></p>
+      <ul id="waypoints-list" class="mc-wp-list" role="list"></ul>
+      <p id="waypoints-empty" class="mc-alert-empty hidden" data-i18n="wp.empty" hidden>No waypoints saved in this category yet.</p>
+    </section>
+  </div>
+
+  <div id="packet-tap-modal" class="mc-modal-backdrop hidden" hidden>
+    <section class="mc-modal mc-modal-ptap" role="dialog" aria-modal="true" aria-labelledby="packet-tap-title">
+      <header class="mc-panel-header">
+        <div class="mc-wp-header-title">
+          <h2 id="packet-tap-title" class="mc-panel-title" data-i18n="ptap.title">Protocol Packet Tap</h2>
+          <span id="ptap-instance-badge" class="mc-badge is-muted"></span>
+        </div>
+        <button id="btn-close-packet-tap" class="mc-btn mc-btn-sm" type="button" data-i18n="common.close">Close</button>
+      </header>
+      <div id="ptap-stats-bar" class="mc-subpanel mc-ptap-stats">
+        <div class="mc-ptap-stat-pills">
+          <span id="ptap-stat-rx" class="mc-badge is-muted">RX 0 · 0 B</span>
+          <span id="ptap-stat-tx" class="mc-badge is-muted">TX 0 · 0 B</span>
+          <span id="ptap-stat-skipped" class="mc-badge is-emerald">Skipped 0 · 0 B (0%)</span>
+          <span id="ptap-stat-buffer" class="mc-badge is-muted">Ring 0/256</span>
+        </div>
+        <div id="ptap-channels-bar" class="mc-ptap-channels"></div>
+      </div>
+      <div class="mc-ptap-toolbar">
+        <div id="ptap-dir-group" class="mc-mode-switch" role="group" aria-label="Packet direction" data-i18n-aria="ptap.dir_aria">
+          <button id="btn-ptap-dir-all" class="mc-mode-btn is-active" type="button" value="all" aria-pressed="true" data-i18n="ptap.dir_all">All</button>
+          <button id="btn-ptap-dir-s2c" class="mc-mode-btn" type="button" value="s2c" aria-pressed="false" data-i18n="ptap.dir_s2c">S2C</button>
+          <button id="btn-ptap-dir-c2s" class="mc-mode-btn" type="button" value="c2s" aria-pressed="false" data-i18n="ptap.dir_c2s">C2S</button>
+        </div>
+        <input id="ptap-filter-channel" class="mc-input mc-ptap-channel-input" type="search" placeholder="Filter channel (e.g. BQ_Standard)" data-i18n-placeholder="ptap.channel_placeholder" aria-label="Filter channel" data-i18n-aria="ptap.channel_placeholder" spellcheck="false">
+        <label class="mc-field mc-alert-option">
+          <input id="ptap-include-skipped" class="mc-checkbox" type="checkbox" checked>
+          <span data-i18n="ptap.include_skipped">Include Skipped</span>
+        </label>
+        <div class="mc-ptap-actions">
+          <button id="btn-ptap-refresh" class="mc-btn mc-btn-sm" type="button" data-i18n="alerts.refresh">Refresh</button>
+          <button id="btn-ptap-clear" class="mc-btn mc-btn-danger mc-btn-sm" type="button" data-i18n="ptap.clear">Clear</button>
+        </div>
+      </div>
+      <p id="ptap-status" class="mc-alerts-status" role="status"></p>
+      <div class="mc-ptap-table-wrap">
+        <table class="mc-ptap-table">
+          <thead>
+            <tr>
+              <th scope="col" data-i18n="ptap.col_seq">#</th>
+              <th scope="col" data-i18n="ptap.col_dir">Dir</th>
+              <th scope="col" data-i18n="ptap.col_pkt">Packet</th>
+              <th scope="col" data-i18n="ptap.col_size">Size</th>
+              <th scope="col" data-i18n="ptap.col_state">State</th>
+              <th scope="col" data-i18n="ptap.col_channel">Channel</th>
+              <th scope="col" data-i18n="ptap.col_disc">Disc</th>
+            </tr>
+          </thead>
+          <tbody id="ptap-entries-body"></tbody>
+        </table>
+      </div>
+      <p id="ptap-empty" class="mc-alert-empty hidden" data-i18n="ptap.empty" hidden>No packets matched the current filter.</p>
     </section>
   </div>
 

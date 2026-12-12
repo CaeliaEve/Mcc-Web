@@ -13,23 +13,24 @@
 </div>
 
 <p align="center">
-  Pure Python, No Java · ~<strong>33–50 MiB</strong> Measured RSS · Shared Same-Server Static Data · 5s Bounded Graceful Shutdown · 530+ Automated Tests · PWA Ready
+  Pure Python, No Java · Zero-Allocation Streaming Packet Skipper · Loginless SLP Probe &amp; SRV/Proxy Tunneling · 5s Bounded Shutdown · 600+ Automated Tests · PWA Ready
 </p>
 
 ## Core Capabilities
 
 ### 1. GTNH Deep Interaction
 - **Live Inventory & Safe Container Inspector**: Real-time sync across 4 armor, 27 main, and 9 hotbar slots (plus Backhand offhand), supporting drag/click slot swaps, hotbar selection, single/stack dropping, and right-click item use; includes a read-only generic container inspector (`0x2D`–`0x32`) strictly mutually exclusive with VendingMachine sessions to prevent window ID collisions.
-- **Dual-View Quest Book & Full-Screen 2D Choice-Preset Workbench**: Provides both a chapter list and a pan/zoom **`Quests 2D`** canvas, plus a **full-screen 2D Choice-Reward Preset Workbench** featuring multi-choice spotlight filtering, 5-state node coloring, live conflict counters, one-click jump to unbound quests, `Claim Preset Only` batch claiming, drop-after-claim automation, and JSON preset import/export.
+- **Dual-View Quest Book, Repeatable Cooldowns & 2D Choice-Preset Workbench**: Provides both a chapter list and a pan/zoom **`Quests 2D`** canvas with live 1-second repeatable quest cooldown badges (`Cooldown · 2h 15m` / `Repeatable · Ready`) and toolbar summary pills, plus a **full-screen 2D Choice-Reward Preset Workbench** featuring multi-choice spotlight filtering, 5-state node coloring, conflict counters, one-click jump to unbound quests, `Claim Preset Only` batch claiming, drop-after-claim automation, and JSON preset import/export.
 - **VendingMachine & Auto-Buy Subscriptions**: Auto-locates nearby machines or binds manual coordinates, inspects all 14 GTNH coin tiers plus ME Uplink balances, deposits held coins, drops purchased items directly, and runs **auto-buy subscriptions dynamically scaled by online team size** with guaranteed block-keeper lock release on finish, error, or disconnect.
 
-### 2. AFK Guard & Survival Telemetry
-- **Hot-Switching & Playtime Tracking**: Hot-switch live between lightweight **AFK** and **GTNH Interactive** modes without restarting the panel; emits `C08` interaction heartbeats so in-game and FTB Utilities playtime accumulate normally.
-- **Real-Time Survival Probes & Roster**: Live telemetry decoding for HP, hunger/saturation, XP level, server TPS estimation, and the online Tab player list.
+### 2. AFK Guard, Survival Telemetry & Radar Waypoints
+- **Streaming Packet Skipper & Live Mode Hot-Switching**: Drains high-volume unused world/chunk/particle packets directly from the TCP stream without payload allocation, paired with a **Protocol Packet Tap** modal reporting skipped byte savings and Forge channel traffic; hot-switches live between **AFK** and **GTNH Interactive** modes while keeping `C08` playtime heartbeats active.
+- **Survival Probes, Nearby Player Radar & Waypoints**: Decodes HP, hunger, XP level, TPS, and the Tab roster in real time; includes a **Nearby Player Entity Radar** (live distance and coordinates) plus per-instance **Waypoints & Automatic Death History** (category filters, current-position quick save, and passive `/seed` chat capture).
 - **Low-HP Protection & Anomaly Alerts**: Configurable low-HP survival actions (auto-disconnect, alert notification, or `0x16` auto-respawn), exponential-backoff reconnect, and low-TPS threshold alerts.
 
-### 3. Notifications, Guarded Remote Control & Ops
-- **Zero-Extra-Dependency Multi-Channel Alerts**: Native `aiohttp` delivery to **Discord / Telegram / Custom Webhooks** covering 9 core operational events and 3 survival telemetry events (online, offline, relog exhausted, Microsoft device code, auto-buy, vending/keeper errors, claimable quests, chat keywords, low HP, death, and low TPS); outbound proxy and API relays are configured strictly via host environment variables with DNS-pinned SSRF blocking.
+### 3. Network Tunneling, Notifications & Guarded Remote Control
+- **Loginless SLP Probe, DNS SRV & Outbound Proxy Tunneling**: Test 1.7.10 server status and true RTT without starting an instance (online/max players, player sample, Forge mod count & local `mod_diff`, SRV badge), backed by pure-Python `_minecraft._tcp` DNS SRV resolution and host-managed `SOCKS5` / `SOCKS5h` / `HTTP CONNECT` game and auth proxies.
+- **Zero-Extra-Dependency Multi-Channel Alerts**: Native `aiohttp` delivery to **Discord / Telegram / Custom Webhooks** covering 13 localized events (online, offline, relog exhausted, Microsoft device code, auto-buy, vending/keeper errors, claimable quests, chat keywords, low HP, death, low TPS, and **nearby player radar**), protected by DNS-pinned SSRF blocking.
 - **Telegram Numeric-Allowlist Remote Control**: Opt-in Telegram Long-Polling bot gated by a strict numeric `allowed_chat_ids` allowlist, exposing only six fixed safe commands (`/help`, `/status`, `/start`, `/stop`, `/relog`, and preset multi-choice `/claim`) while refusing state mutations on PIN-locked instances.
 - **Encrypted Backups & Scrubbed Audit Trail**: Whole-panel configuration and preset backup/restore (sanitized by default, or encrypted with **PBKDF2-SHA256 + AES-256-GCM** when secrets are included) alongside a bounded, secret-scrubbing `audit_log.jsonl` audit log.
 
@@ -112,10 +113,14 @@ To report a vulnerability privately, follow [SECURITY.md](SECURITY.md) via GitHu
 | `MCC_GTNH_CATALOG_DB` | `<data-dir>/gtnh_data/gtnh_catalog.db` | Path to the offline GTNH SQLite item catalog. |
 | `MCC_GTNH_ICONS_TAR` | `<data-dir>/gtnh_data/icons.tar` | Path to the offline GTNH item icon tar archive. |
 
-#### 2. Outbound Notifications & Relays (Host / Operator Layer Only)
+#### 2. Outbound Game / Auth Proxies, DNS SRV & Notification Relays (Host / Operator Layer Only)
 
 | Variable | Default | Description |
 | --- | --- | --- |
+| `MCC_MC_PROXY` | Empty | Outbound proxy URL for Minecraft TCP connections and loginless SLP probes (`socks5://`, `socks5h://`, or `http://`; HTTP proxy is also inherited by auth requests when `MCC_AUTH_PROXY` is unset). |
+| `MCC_AUTH_PROXY` | Empty | Dedicated outbound HTTP(S) proxy URL for Microsoft / Mojang / Yggdrasil authentication (overrides `MCC_MC_PROXY`). |
+| `MCC_DNS_SERVERS` | System resolvers | Comma-separated DNS server endpoints (e.g. `127.0.0.1:53,[::1]:53`) for `_minecraft._tcp` SRV lookups. |
+| `MCC_DISABLE_SRV` | `false` | Set to `1`/`true`/`yes` to disable `_minecraft._tcp` DNS SRV auto-discovery. |
 | `MCC_NOTIFY_PROXY` | Empty | Outbound HTTP(S) proxy URL for Discord, Telegram, and custom Webhooks. |
 | `MCC_TELEGRAM_API_BASE` | `https://api.telegram.org` | Reverse-proxy or relay base URL for the Telegram Bot API. |
 | `MCC_DISCORD_API_BASE` | `https://discord.com` | Reverse-proxy or relay base URL for Discord Webhooks. |

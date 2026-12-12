@@ -1110,3 +1110,187 @@ class TestFrontend(AioHTTPTestCase):
             r"\.mc-audit-row\s*\{",
         ):
             self.assertRegex(css, selector)
+
+    async def test_v06_ping_radar_waypoints_packet_tap_and_repeatable_quests(self):
+        html = await self._get_text("/")
+        app = await self._get_text(APP_JS)
+        views = await self._get_text(VIEWS_JS)
+        css = await self._get_text(CSS)
+        i18n = await self._get_text(I18N_JS)
+        index = IndexMarkup(html)
+
+        # 1. Version badges & modal placement invariants
+        self.assertIn('<span class="mc-badge">v0.6.0</span>', html)
+        self.assertIn('<span class="mc-about-tag">v0.6.0</span>', html)
+        ops_id, wp_id, ptap_id, tooltip = (
+            'id="ops-modal"', 'id="waypoints-modal"', 'id="packet-tap-modal"', 'id="mc-tooltip"',
+        )
+        self.assertLess(html.index(ops_id), html.index(wp_id))
+        self.assertLess(html.index(wp_id), html.index(ptap_id))
+        self.assertLess(html.index(ptap_id), html.index(tooltip))
+
+        # 2. Required DOM IDs for SLP Ping, Nearby Radar, Alerts nearby_player, Waypoints & Packet Tap
+        required_ids = (
+            "btn-top-ping", "btn-ping-instance", "drawer-btn-ping", "inst-ping-card",
+            "inst-ping-badges", "inst-ping-motd", "inst-ping-players", "btn-close-inst-ping",
+            "btn-test-add-server", "add-inst-ping-result", "btn-test-edit-server", "edit-inst-ping-result",
+            "btn-telemetry-nearby", "telemetry-nearby-count", "telemetry-nearby-popover",
+            "btn-close-nearby-popover", "telemetry-nearby-list", "telemetry-nearby-empty",
+            "alert-ev-nearby-player",
+            "btn-open-waypoints", "drawer-btn-waypoints", "waypoints-modal", "btn-close-waypoints",
+            "waypoints-seed-bar", "waypoints-seed-value", "btn-copy-seed", "waypoints-form",
+            "wp-input-label", "wp-input-category", "wp-input-note", "wp-input-dim",
+            "wp-input-x", "wp-input-y", "wp-input-z", "waypoints-pos-hint", "btn-save-waypoint",
+            "waypoints-filter-tabs", "btn-wp-cat-all", "btn-wp-cat-death", "btn-wp-cat-vein",
+            "btn-wp-cat-machine", "btn-wp-cat-vending", "btn-wp-cat-custom", "waypoints-list",
+            "btn-open-packet-tap", "drawer-btn-packet-tap", "btn-ops-open-packet-tap",
+            "packet-tap-modal", "btn-close-packet-tap", "ptap-stat-rx", "ptap-stat-tx",
+            "ptap-stat-skipped", "ptap-stat-buffer", "ptap-channels-bar",
+            "btn-ptap-dir-all", "btn-ptap-dir-s2c", "btn-ptap-dir-c2s",
+            "ptap-filter-channel", "ptap-include-skipped", "btn-ptap-refresh",
+            "btn-ptap-clear", "ptap-entries-body",
+        )
+        for element_id in required_ids:
+            with self.subTest(element_id=element_id):
+                self.assertIn(element_id, index.ids)
+        self.assertEqual(index.elements["alert-ev-nearby-player"][1].get("value"), "nearby_player")
+
+        # 3. API & WS contracts in app.js and gtnh_views.js
+        for token in (
+            "instanceUrl(id, '/ping')",
+            "apiFetch('/api/ping', { method: 'POST', body: { host, port } })",
+            "apiFetch('/api/network/egress')",
+            "nearby_player",
+            "nearby_players",
+            "nearby_player_count",
+            "apiMutateWithPin(instanceUrl(id, '/waypoints'), body, id)",
+            "mutateWithPin('DELETE', instanceUrl(id, `/waypoints/${encodeURIComponent(wp.id)}`), {}, id)",
+            "instanceUrl(id, `/packet-tap?${params}`)",
+            "apiMutateWithPin(instanceUrl(id, '/packet-tap/clear'), {}, id)",
+        ):
+            with self.subTest(app_token=token):
+                self.assertIn(token, app)
+
+        for shell in ("questsShell", "quests2dShell"):
+            markup = views.split(f"const {shell} = `", 1)[1].split("`;", 1)[0]
+            self.assertIn('data-part="repeat-summary"', markup)
+
+        # 4. Pixel CSS classes & classic-theme overrides
+        for selector in (
+            r"\.mc-ping-card\s*\{",
+            r"\.mc-ping-inline\s*\{",
+            r"\.mc-quest-repeat-badge",
+            r"\.mc-nearby-popover\s*\{",
+            r"\.mc-modal-waypoints\s*\{",
+            r"\.mc-wp-row\s*\{",
+            r"\.mc-modal-ptap\s*\{",
+            r"\.mc-ptap-table\s*\{",
+            r'html\[data-theme="classic"\] #btn-telemetry-nearby\.is-nearby-online\s*\{',
+        ):
+            with self.subTest(selector=selector):
+                self.assertRegex(css, selector)
+
+        # 5. Node runtime verification: EN/zh-CN i18n parity + repeatable quest cooldown formatting & ticking
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("Node.js is required to exercise v0.6.0 i18n and quest cooldown logic")
+
+        methods = {
+            "formatQuestCooldown": "seconds",
+            "questRepeatRemaining": "quest, syncedAtSec = 0, nowSec = Date.now() / 1000",
+            "updateQuestRepeatBadge": "node, quest, syncedAtSec, nowSec = Date.now() / 1000",
+            "renderQuestSummaryRepeat": "view, data, nowSec = Date.now() / 1000",
+        }
+        extracted = "\n".join(
+            f"function {name}({args}) {{\n{self._function(views, name)}}}" for name, args in methods.items()
+        )
+        script = """
+            const assert = require('node:assert/strict');
+            const store = new Map();
+            globalThis.window = {
+                localStorage: {
+                    getItem: (k) => store.has(k) ? store.get(k) : null,
+                    setItem: (k, v) => store.set(k, String(v)),
+                },
+            };
+            globalThis.document = {
+                documentElement: { lang: 'en' },
+                title: '',
+                querySelectorAll: () => [],
+            };
+        """ + i18n + """
+            const api = window.MccI18n;
+            const enKeys = Object.keys(api.MESSAGES.en).sort();
+            const zhKeys = Object.keys(api.MESSAGES['zh-CN']).sort();
+            assert.deepEqual(enKeys, zhKeys);
+            for (const key of [
+                'ping.btn', 'ping.test_btn', 'telemetry.nearby', 'alerts.event.nearby_player',
+                'alerts.mc_proxy_active', 'alerts.srv_on', 'wp.title', 'wp.seed_uncaptured',
+                'ptap.title', 'ptap.stat_skipped', 'quest.repeat_ready', 'quest.repeat_cooldown',
+                'quest.repeat_summary',
+            ]) {
+                assert.ok(Object.prototype.hasOwnProperty.call(api.MESSAGES.en, key), `Missing EN key: ${key}`);
+                assert.ok(Object.prototype.hasOwnProperty.call(api.MESSAGES['zh-CN'], key), `Missing ZH key: ${key}`);
+            }
+            const t = (key, params) => api.t(key, params);
+            const visible = (node, show) => { node.hidden = !show; };
+            const badge = (node, text, tone = '') => {
+                node.className = `mc-badge${tone ? ` is-${tone}` : ''}`;
+                node.textContent = text;
+                visible(node, Boolean(text));
+                return node;
+            };
+            const makeNode = () => {
+                const classes = new Set();
+                return {
+                    className: '',
+                    textContent: '',
+                    hidden: false,
+                    title: '',
+                    dataset: {},
+                    classList: { add: (c) => classes.add(c) },
+                    removeAttribute(attr) { if (attr === 'title') this.title = ''; },
+                };
+            };
+        """ + extracted + """
+            assert.equal(formatQuestCooldown(45), '45s');
+            assert.equal(formatQuestCooldown(720), '12m');
+            assert.equal(formatQuestCooldown(735), '12m 15s');
+            assert.equal(formatQuestCooldown(8100), '2h 15m');
+            assert.equal(formatQuestCooldown(90000), '1d 1h');
+
+            assert.equal(questRepeatRemaining({ repeatable: false }, 1000, 1005), null);
+            assert.equal(questRepeatRemaining({ repeatable: true, repeat_cooldown_seconds: 0 }, 1000, 1005), 0);
+            assert.equal(questRepeatRemaining({ repeatable: true, next_claim_at: 2050 }, 2000, 2005), 45);
+            assert.equal(questRepeatRemaining({ repeatable: true, repeat_cooldown_seconds: 60 }, 1000, 1018), 42);
+
+            const node = makeNode();
+            const quest = { repeatable: true, repeat_cooldown_seconds: 8100 };
+            updateQuestRepeatBadge(node, quest, 1000, 1000);
+            assert.equal(node.textContent, 'Cooldown · 2h 15m');
+            assert.equal(node.className, 'mc-badge is-gold');
+            updateQuestRepeatBadge(node, quest, 1000, 9105);
+            assert.equal(node.textContent, 'Repeatable · Ready');
+            assert.equal(node.className, 'mc-badge is-emerald');
+
+            api.toggleLang();
+            updateQuestRepeatBadge(node, { repeatable: true, repeat_cooldown_seconds: 0 }, 1000, 1000);
+            assert.equal(node.textContent, '可重复 · 可领');
+            api.toggleLang();
+
+            const summaryPart = makeNode();
+            const view = { parts: { 'repeat-summary': summaryPart }, dataSyncedAtSec: 5000, liveSyncedAtSec: 5000, live: {} };
+            renderQuestSummaryRepeat(view, { repeatable_cooldown_count: 0, next_repeat_ready_in: null }, 5000);
+            assert.equal(summaryPart.hidden, true);
+
+            renderQuestSummaryRepeat(view, { repeatable_cooldown_count: 2, next_repeat_ready_in: 720 }, 5000);
+            assert.equal(summaryPart.hidden, false);
+            assert.equal(summaryPart.textContent, 'Next repeat: 12m');
+            assert.equal(summaryPart.className, 'mc-badge is-gold');
+
+            renderQuestSummaryRepeat(view, { repeatable_cooldown_count: 2, next_repeat_ready_in: 720 }, 5800);
+            assert.equal(summaryPart.textContent, 'Repeat ready');
+            assert.equal(summaryPart.className, 'mc-badge is-emerald');
+        """
+        result = subprocess.run([node, "-"], input=script, encoding="utf-8", capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)

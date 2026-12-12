@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mcc-web"
-version = "0.5.0"
+version = "0.6.0"
 description = "Pure-Python lightweight headless client & Web console for Minecraft 1.7.10 Forge / GTNH"
 readme = "README.md"
 license = {text = "GPL-3.0-or-later"}

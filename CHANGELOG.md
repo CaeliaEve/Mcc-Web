@@ -5,6 +5,22 @@ All notable changes to **MCC-web** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-13
+
+### Protocol Engine & Memory Optimization
+- **Streaming Zero-Allocation Play Packet Skipper**: High-volume unused Play-state packets (`0x21` Chunk Data, `0x26` Map Chunk Bulk, `0x22` Multi Block Change, `0x23` Block Change, `0x2A` Particle, `0x35` Update Tile Entity, etc.) are drained directly from the decrypted TCP stream without allocating payload buffers or decompressing unused zlib frames, cutting sustained GTNH base bandwidth and GC pressure dramatically.
+- **Protocol Packet Tap Ring Buffer (`#packet-tap-modal`)**: Bounded 256-entry diagnostic ring buffer (`GET /api/instances/{id}/packet-tap`, `POST /api/instances/{id}/packet-tap/clear`) tracking RX/TX packet & byte counters, streaming-skipped packet/byte savings, top Forge `0x3F` / `0x17` custom channels, FML discriminators, and filterable live packet inspection in the Web UI.
+
+### Outbound Networking, DNS SRV & Loginless Server Probe
+- **Pure-Python `_minecraft._tcp` DNS SRV Resolver**: RFC 2782 priority/weight-aware UDP + TCP fallback SRV resolution reading system resolvers or `MCC_DNS_SERVERS`, toggleable via `MCC_DISABLE_SRV`.
+- **SOCKS5 / SOCKS5h / HTTP CONNECT Outbound Tunneling**: Host-operator-only `MCC_MC_PROXY` (`socks5://`, `socks5h://`, `http://`) for Minecraft TCP & SLP probes and `MCC_AUTH_PROXY` (`http://`, `https://`) for Microsoft / Mojang / Yggdrasil authentication, surfaced as sanitized scheme + host badges via `GET /api/network/egress`.
+- **Loginless 1.7.10 SLP Status & RTT Probe**: `GET /api/instances/{id}/ping` and `POST /api/ping` (`0x00` status handshake + `0x01` ping/pong) with DNS-pinned SSRF protection on ad-hoc hosts, inline `Test` buttons in Add/Edit Instance modals, and a collapsible probe card showing online status, true RTT ms, player count/sample, protocol version, Forge `modinfo` count / local `mod_diff`, and SRV indicator.
+
+### GTNH Radar, Waypoints & Repeatable Quests
+- **Nearby Player Entity Radar & Alert Event**: Tracks `0x0C` Spawn Player, `0x13` Destroy Entities, and movement packets (`0x14`–`0x18`) to maintain real-time nearby player distances and coordinates in the telemetry bar popover, paired with a new `nearby_player` notification event across Discord, Telegram, and Webhooks.
+- **Waypoints, Automatic Death History & Compliant Seed Capture (`#waypoints-modal`)**: Per-instance atomic `0600` `waypoints.json` store (`GET`/`POST`/`DELETE /api/instances/{id}/waypoints`) with automatic death-coordinate recording, category filters (`All` / `Death` / `Vein` / `Machine` / `Vending` / `Custom`), current-position quick save, one-click coordinate copy, and passive `/seed` chat capture.
+- **BetterQuesting Repeatable Quest Cooldowns**: Computes exact `repeatable`, `repeat_cooldown_seconds`, `next_claim_at`, `repeatable_cooldown_count`, and `next_repeat_ready_in` from BQ completion timestamps and `repeattime` ticks, rendered as live 1-second pixel countdown badges (`Cooldown · 2h 15m` / `Repeatable · Ready`) in both Quest List and 2D Quest Inspector views plus toolbar summary pills.
+
 ## [0.5.0] - 2026-12-13
 
 First formal open-source release of **MCC-web**, a pure-Python headless client and Web console for **Minecraft 1.7.10 Forge / GT: New Horizons (GTNH)**.
@@ -45,4 +61,5 @@ First formal open-source release of **MCC-web**, a pure-Python headless client a
 - Multi-stage non-root `Dockerfile` (UID `1000`, `linux/amd64` & `linux/arm64` published to GHCR) and loopback-bound `docker-compose.yml`.
 - Hardened `deploy/mcc-web.service` (`TimeoutStopSec=15s`, `ProtectSystem=strict`, `UMask=0077`) and `deploy/deploy.py` automated SSH + Nginx HTTPS provisioner with pre-deploy configuration snapshots and `/healthz` verification.
 
+[0.6.0]: https://github.com/CaeliaEve/Mcc-Web/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/CaeliaEve/Mcc-Web/releases/tag/v0.5.0
