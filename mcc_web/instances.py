@@ -21,7 +21,7 @@ from mcc_web.config import (
 )
 from mcc_web.gtnh.afk import DEFAULT_AFK_CONFIG, normalize_afk_config
 from mcc_web.gtnh.catalog import ItemCatalog
-from mcc_web.gtnh.client import GtnhClient, VALID_MODES
+from mcc_web.gtnh.client import GtnhClient, VALID_MODES, WaypointStore
 from mcc_web.gtnh.quests import QuestManager
 from mcc_web.gtnh.shared_store import SharedServerStore
 from mcc_web.gtnh.vending import VendingManager, normalize_auto_buy_config
@@ -74,6 +74,8 @@ def parse_server_address(address: str, port: Any = 25565) -> tuple[str, int]:
     host = host.strip()
     if not host:
         raise ValueError("Server host is required")
+    if any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in host):
+        raise ValueError("Invalid characters in server_host")
     if isinstance(port, bool) or not isinstance(port, (int, str)):
         raise ValueError("Invalid server_port")
     try:
@@ -316,6 +318,10 @@ class MultiInstanceManager:
             if default_proc_mgr.shared_store is None:
                 default_proc_mgr.shared_store = self.shared_store
                 default_proc_mgr.acquire_shared_data()
+            if getattr(default_proc_mgr, "waypoints", None) is None or (
+                default_proc_mgr.waypoints._path is None and self.base_dir
+            ):
+                default_proc_mgr.waypoints = WaypointStore(os.path.join(self.base_dir, "waypoints.json"))
             self._restore_vending_auto_buy_config("default", default_proc_mgr)
         self.proc_managers["default"] = default_proc_mgr
 
@@ -978,6 +984,8 @@ class MultiInstanceManager:
                     else:
                         proc.vending.coords = None
                     self._restore_vending_auto_buy_config(inst_id, proc)
+                if getattr(proc, "waypoints", None) is not None:
+                    proc.waypoints.reload()
             updated_ids.append(inst_id)
 
         return {"added": added_ids, "updated": updated_ids, "removed": removed_ids}

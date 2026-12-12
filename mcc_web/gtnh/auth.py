@@ -13,6 +13,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from inspect import isawaitable
 from pathlib import Path
+from typing import Any
 from urllib.parse import urljoin, urlsplit
 from uuid import UUID
 
@@ -20,6 +21,8 @@ import aiohttp
 from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from cryptography.hazmat.primitives.serialization import load_der_public_key
+
+from .network import ProxyError, _parse_proxy_url, redact_proxy_status
 
 DEFAULT_MS_CLIENT_ID = "54fd49e4-2103-4044-9603-2b028c814ec3"
 _MS_OAUTH = "https://login.microsoftonline.com/consumers/oauth2/v2.0"
@@ -32,6 +35,48 @@ _AuthPrompt = Callable[[str, str], Awaitable[None] | None]
 
 def _default_ms_client_id() -> str:
     return os.environ.get("MCC_MS_CLIENT_ID", "").strip() or DEFAULT_MS_CLIENT_ID
+
+
+def get_auth_proxy() -> str:
+    """Return outbound HTTP(S) proxy URL for authentication requests, or empty string."""
+    auth_raw = os.environ.get("MCC_AUTH_PROXY", "").strip()
+    if auth_raw:
+        try:
+            _parse_proxy_url(auth_raw, allowed_schemes=("http", "https"))
+        except ProxyError:
+            raise AuthError("The configured MCC_AUTH_PROXY URL is invalid.") from None
+        return auth_raw
+
+    mc_raw = os.environ.get("MCC_MC_PROXY", "").strip()
+    if mc_raw:
+        try:
+            parsed = _parse_proxy_url(mc_raw, allowed_schemes=("http", "https"))
+        except ProxyError:
+            return ""
+        if parsed.scheme in ("http", "https"):
+            return mc_raw
+    return ""
+
+
+def get_auth_egress_status() -> dict[str, Any]:
+    auth_raw = os.environ.get("MCC_AUTH_PROXY", "").strip()
+    if auth_raw:
+        return {
+            **redact_proxy_status(auth_raw, allowed_schemes=("http", "https")),
+            "source": "MCC_AUTH_PROXY",
+        }
+    mc_raw = os.environ.get("MCC_MC_PROXY", "").strip()
+    if mc_raw and mc_raw.lower().startswith(("http://", "https://")):
+        return {
+            **redact_proxy_status(mc_raw, allowed_schemes=("http", "https")),
+            "source": "MCC_MC_PROXY",
+        }
+    return {
+        "proxy_configured": False,
+        "proxy_scheme": "",
+        "proxy_host": "",
+        "source": "",
+    }
 
 
 class AuthError(Exception):
@@ -94,6 +139,9 @@ async def _http_session(session: aiohttp.ClientSession | None) -> AsyncIterator[
 
 
 async def _request(request, url: str, stage: str, *, read_json: bool = True, **kwargs) -> tuple[int, dict]:
+    proxy = get_auth_proxy()
+    if proxy:
+        kwargs.setdefault("proxy", proxy)
     try:
         async with request(url, allow_redirects=False, raise_for_status=False, **kwargs) as response:
             data = None
@@ -176,8 +224,15 @@ def _authlib_base(url: str) -> str:
 
 
 async def _discover_authlib(client: aiohttp.ClientSession, url: str) -> str:
+    proxy = get_auth_proxy()
+    req_kwargs: dict[str, Any] = {
+        "raise_for_status": False,
+        "timeout": aiohttp.ClientTimeout(total=5),
+    }
+    if proxy:
+        req_kwargs["proxy"] = proxy
     try:
-        async with client.get(url, raise_for_status=False, timeout=aiohttp.ClientTimeout(total=5)) as response:
+        async with client.get(url, **req_kwargs) as response:
             location = response.headers.get("X-Authlib-Injector-API-Location", "").strip()
             discovered = urljoin(str(response.url), location) if location else None
     except _HTTP_ERRORS:

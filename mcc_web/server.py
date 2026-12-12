@@ -26,8 +26,16 @@ from .config import (
     _token_digest,
 )
 from .gtnh.afk import DEFAULT_AFK_CONFIG
+from .gtnh.auth import get_auth_egress_status
 from .gtnh.choice_presets import ChoicePresetManager
-from .gtnh.client import GtnhClient, VALID_MODES
+from .gtnh.client import (
+    GtnhClient,
+    VALID_MODES,
+    VALID_WAYPOINT_CATEGORIES,
+    compute_mod_diff,
+    ping_minecraft_server,
+)
+from .gtnh.network import get_mc_egress_status
 from .instances import (
     MultiInstanceManager,
     SAFE_ID_PATTERN,
@@ -35,7 +43,7 @@ from .instances import (
     parse_server_address,
     resolve_auth_server_url,
 )
-from .notifications import NotificationManager
+from .notifications import NotificationManager, get_network_status
 
 # Use web.AppKey when available (aiohttp >= 3.9) to follow official standard without warnings
 if hasattr(web, "AppKey"):
@@ -2294,6 +2302,7 @@ def create_app(
                 "xp_level": 0, "xp_progress": 0.0, "total_xp": 0, "is_dead": False,
                 "estimated_tps": None, "world_age": None, "time_of_day": None,
                 "online_players": {}, "online_count": 0, "self_ping": None,
+                "known_seed": None,
             }
         return web.json_response(snap, headers={"Cache-Control": "no-store"})
 
@@ -2562,6 +2571,357 @@ def create_app(
     async def handle_healthz(request: web.Request) -> web.Response:
         return web.json_response({"status": "ok"}, headers={"Cache-Control": "no-store"})
 
+    def _parse_query_bool(raw: Optional[str], default: bool) -> bool:
+        if raw is None or raw == "":
+            return default
+        lowered = raw.strip().lower()
+        if lowered in ("true", "1", "yes"):
+            return True
+        if lowered in ("false", "0", "no"):
+            return False
+        raise ValueError("Expected boolean query value ('true' or 'false')")
+
+    def _has_inline_port(raw_host: str) -> bool:
+        stripped = raw_host.strip()
+        if stripped.startswith("["):
+            _, bracket, suffix = stripped[1:].partition("]")
+            return bool(bracket and suffix.startswith(":"))
+        return stripped.count(":") == 1
+
+    async def handle_network_egress(request: web.Request) -> web.Response:
+        if not check_auth(request, config_mgr):
+            return web.json_response({"error": "Unauthorized"}, status=401)
+        mc_status = get_mc_egress_status()
+        auth_status = get_auth_egress_status()
+        notify_status = get_network_status()
+        return web.json_response(
+            {
+                "ok": True,
+                **mc_status,
+                "mc": mc_status,
+                "auth": auth_status,
+                "notifications": notify_status,
+            },
+            headers={"Cache-Control": "no-store"},
+        )
+
+    async def handle_ping(request: web.Request) -> web.Response:
+        if not check_auth(request, config_mgr):
+            return web.json_response({"error": "Unauthorized"}, status=401)
+        if not _check_cookie_origin(request):
+            return web.json_response({"error": "Cross-origin request rejected"}, status=403)
+        body, error = await _parse_json_dict(request)
+        if error is not None:
+            return error
+        assert body is not None
+
+        raw_host = body.get("host", body.get("server_host"))
+        if not isinstance(raw_host, str):
+            return web.json_response({"ok": False, "error": "host must be a string"}, status=400)
+        raw_port = body.get("port", body.get("server_port", 25565))
+        try:
+            host, port = parse_server_address(raw_host, raw_port)
+            forge = _bool_field(body, "forge", default=True)
+            timeout = float(_finite_number(body.get("timeout", 10.0), "timeout"))
+            if not 0.2 <= timeout <= 30.0:
+                raise ValueError("timeout must be between 0.2 and 30.0")
+            if "explicit_port" in body:
+                explicit_port = _bool_field(body, "explicit_port")
+            else:
+                explicit_port = _has_inline_port(raw_host)
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+        try:
+            result = await ping_minecraft_server(
+                host,
+                port,
+                forge=forge,
+                timeout=timeout,
+                explicit_port=explicit_port,
+            )
+        except (
+            OSError,
+            asyncio.TimeoutError,
+            asyncio.IncompleteReadError,
+            ValueError,
+            RuntimeError,
+            StructError,
+            IndexError,
+        ) as exc:
+            return web.json_response(
+                {"ok": False, "error": f"Server ping failed ({type(exc).__name__}): {exc}"},
+                status=502,
+                headers={"Cache-Control": "no-store"},
+            )
+        return web.json_response({"ok": True, **result}, headers={"Cache-Control": "no-store"})
+
+    async def handle_instance_ping(request: web.Request) -> web.Response:
+        if not check_auth(request, config_mgr):
+            return web.json_response({"error": "Unauthorized"}, status=401)
+        inst_id = request.match_info["id"]
+        meta = instance_mgr.instances_meta.get(inst_id)
+        pm = instance_mgr.get_instance(inst_id)
+        if meta is None or pm is None:
+            return web.json_response({"error": "Instance not found"}, status=404)
+
+        host, port = instance_mgr._saved_server_address(meta)
+        try:
+            forge = _parse_query_bool(request.query.get("forge"), bool(getattr(pm, "forge", True)))
+            raw_timeout = request.query.get("timeout")
+            timeout = float(_finite_number(raw_timeout, "timeout")) if raw_timeout else 10.0
+            if not 0.2 <= timeout <= 30.0:
+                raise ValueError("timeout must be between 0.2 and 30.0")
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+        try:
+            result = await ping_minecraft_server(host, port, forge=forge, timeout=timeout)
+        except (
+            OSError,
+            asyncio.TimeoutError,
+            asyncio.IncompleteReadError,
+            ValueError,
+            RuntimeError,
+            StructError,
+            IndexError,
+        ) as exc:
+            return web.json_response(
+                {"ok": False, "error": f"Server ping failed ({type(exc).__name__}): {exc}"},
+                status=502,
+                headers={"Cache-Control": "no-store"},
+            )
+
+        baseline_mods = pm.known_mod_list() if callable(getattr(pm, "known_mod_list", None)) else {}
+        remote_mods = result.get("modinfo", {}).get("mods", {})
+        mod_diff = (
+            compute_mod_diff(baseline_mods, remote_mods)
+            if baseline_mods and isinstance(remote_mods, dict)
+            else None
+        )
+        return web.json_response(
+            {
+                "ok": True,
+                "instance": inst_id,
+                **result,
+                "mod_diff": mod_diff,
+            },
+            headers={"Cache-Control": "no-store"},
+        )
+
+    async def handle_instance_packet_tap_get(request: web.Request) -> web.Response:
+        if not check_auth(request, config_mgr):
+            return web.json_response({"error": "Unauthorized"}, status=401)
+        inst_id = request.match_info["id"]
+        pm = instance_mgr.get_instance(inst_id)
+        if pm is None:
+            return web.json_response({"error": "Instance not found"}, status=404)
+
+        raw_limit = request.query.get("limit", "100")
+        if not re.fullmatch(r"[+-]?[0-9]+", raw_limit):
+            return web.json_response({"error": "limit must be an integer"}, status=400)
+        limit = int(raw_limit)
+        if not 1 <= limit <= 500:
+            return web.json_response({"error": "limit must be between 1 and 500"}, status=400)
+
+        direction = (request.query.get("dir") or "all").strip().lower()
+        if direction not in ("all", "s2c", "c2s"):
+            return web.json_response({"error": "dir must be 'all', 's2c', or 'c2s'"}, status=400)
+
+        channel = (request.query.get("channel") or "").strip()
+        try:
+            include_skipped = _parse_query_bool(request.query.get("include_skipped"), True)
+        except ValueError as exc:
+            return web.json_response({"error": str(exc)}, status=400)
+
+        tap = getattr(pm, "packet_tap", None)
+        if tap is not None:
+            snap = tap.snapshot(
+                limit=limit,
+                direction=direction,
+                channel=channel,
+                include_skipped=include_skipped,
+            )
+        else:
+            snap = {
+                "stats": {
+                    "total_rx": 0,
+                    "total_tx": 0,
+                    "skipped_rx": 0,
+                    "bytes_rx": 0,
+                    "bytes_tx": 0,
+                    "bytes_skipped": 0,
+                    "channel_counts": {},
+                    "buffered": 0,
+                    "capacity": 256,
+                },
+                "entries": [],
+            }
+        return web.json_response(snap, headers={"Cache-Control": "no-store"})
+
+    async def handle_instance_packet_tap_clear(request: web.Request) -> web.Response:
+        inst_id = request.match_info["id"]
+        _, error = await _instance_post_body(request, inst_id, allow_empty=True)
+        if error is not None:
+            return error
+        pm = instance_mgr.get_instance(inst_id)
+        if pm is None:
+            return web.json_response({"error": "Instance not found"}, status=404)
+        tap = getattr(pm, "packet_tap", None)
+        if tap is not None:
+            tap.clear()
+            stats = tap.stats()
+        else:
+            stats = {}
+        _audit("packet_tap.clear", instance=inst_id, ok=True, summary=f"Cleared packet tap for {inst_id}")
+        return web.json_response({"ok": True, "stats": stats}, headers={"Cache-Control": "no-store"})
+
+    async def handle_instance_waypoints_get(request: web.Request) -> web.Response:
+        if not check_auth(request, config_mgr):
+            return web.json_response({"error": "Unauthorized"}, status=401)
+        inst_id = request.match_info["id"]
+        pm = instance_mgr.get_instance(inst_id)
+        if pm is None:
+            return web.json_response({"error": "Instance not found"}, status=404)
+
+        category = (request.query.get("category") or "").strip()
+        if category and category not in VALID_WAYPOINT_CATEGORIES:
+            return web.json_response(
+                {"error": f"category must be one of {', '.join(VALID_WAYPOINT_CATEGORIES)}"},
+                status=400,
+            )
+        store = getattr(pm, "waypoints", None)
+        items = store.list_waypoints(category=category or None) if store is not None else []
+        current_pos = (
+            pm.current_position_snapshot()
+            if callable(getattr(pm, "current_position_snapshot", None))
+            else None
+        )
+        return web.json_response(
+            {
+                "waypoints": items,
+                "known_seed": getattr(pm, "known_seed", None),
+                "current_pos": current_pos,
+            },
+            headers={"Cache-Control": "no-store"},
+        )
+
+    async def handle_instance_waypoints_add(request: web.Request) -> web.Response:
+        inst_id = request.match_info["id"]
+        body, error = await _instance_post_body(request, inst_id)
+        if error is not None:
+            return error
+        assert body is not None
+
+        async with instance_mgr.get_instance_lock(inst_id):
+            pm = instance_mgr.get_instance(inst_id)
+            if pm is None:
+                return web.json_response({"error": "Instance not found"}, status=404)
+            error = await _enforce_instance_pin(request, inst_id, body)
+            if error is not None:
+                return error
+            store = getattr(pm, "waypoints", None)
+            if store is None:
+                return web.json_response({"ok": False, "error": "Instance does not support waypoints"}, status=400)
+
+            try:
+                label = _str_field(body, "label")
+                category = _str_field(body, "category", default="custom")
+                note = "" if body.get("note") is None else _str_field(body, "note", default="")
+
+                coord_keys = ("x", "y", "z")
+                present = [axis for axis in coord_keys if axis in body and body[axis] is not None]
+                current_pos = (
+                    pm.current_position_snapshot()
+                    if callable(getattr(pm, "current_position_snapshot", None))
+                    else None
+                )
+                if not present:
+                    if current_pos is None:
+                        return web.json_response(
+                            {
+                                "ok": False,
+                                "code": "offline",
+                                "error": "Instance is offline or position not yet synced; provide explicit x, y, z",
+                            },
+                            status=400,
+                        )
+                    x, y, z = current_pos["x"], current_pos["y"], current_pos["z"]
+                    if "dim" in body and body["dim"] is not None:
+                        dim = _int_field(body, "dim")
+                    else:
+                        dim = current_pos["dim"]
+                elif len(present) < 3:
+                    raise ValueError(
+                        "Provide all three x, y, z coordinates, or omit all to use current online position"
+                    )
+                else:
+                    x = _int_field(body, "x")
+                    y = _int_field(body, "y")
+                    z = _int_field(body, "z")
+                    if "dim" in body and body["dim"] is not None:
+                        dim = _int_field(body, "dim")
+                    elif current_pos is not None:
+                        dim = current_pos["dim"]
+                    else:
+                        dim = int(getattr(pm, "dimension", 0))
+
+                wp = store.add_waypoint(
+                    label=label,
+                    x=x,
+                    y=y,
+                    z=z,
+                    dim=dim,
+                    category=category,
+                    note=note,
+                )
+            except ValueError as exc:
+                return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+        _audit(
+            "waypoint.create",
+            instance=inst_id,
+            ok=True,
+            summary=f"Saved waypoint '{wp['label']}' ({wp['x']}, {wp['y']}, {wp['z']}) in DIM {wp['dim']}",
+            detail={"waypoint_id": wp["id"], "category": wp["category"]},
+        )
+        return web.json_response(
+            {"ok": True, "waypoint": wp},
+            status=201,
+            headers={"Cache-Control": "no-store"},
+        )
+
+    async def handle_instance_waypoints_delete(request: web.Request) -> web.Response:
+        inst_id = request.match_info["id"]
+        wp_id = request.match_info["wp_id"]
+        body, error = await _instance_post_body(request, inst_id, allow_empty=True)
+        if error is not None:
+            return error
+        assert body is not None
+
+        async with instance_mgr.get_instance_lock(inst_id):
+            pm = instance_mgr.get_instance(inst_id)
+            if pm is None:
+                return web.json_response({"error": "Instance not found"}, status=404)
+            error = await _enforce_instance_pin(request, inst_id, body)
+            if error is not None:
+                return error
+            store = getattr(pm, "waypoints", None)
+            if store is None or not store.delete_waypoint(wp_id):
+                return web.json_response({"ok": False, "error": "Waypoint not found"}, status=404)
+
+        _audit(
+            "waypoint.delete",
+            instance=inst_id,
+            ok=True,
+            summary=f"Deleted waypoint {wp_id}",
+            detail={"waypoint_id": wp_id},
+        )
+        return web.json_response(
+            {"ok": True, "deleted": wp_id},
+            headers={"Cache-Control": "no-store"},
+        )
+
     async def handle_index(request: web.Request) -> web.StreamResponse:
         static_dir = os.path.join(os.path.dirname(__file__), "static")
         index_file = os.path.join(static_dir, "index.html")
@@ -2587,6 +2947,8 @@ def create_app(
     app.router.add_post("/api/start", handle_start)
     app.router.add_post("/api/stop", handle_stop)
     app.router.add_post("/api/send", handle_send)
+    app.router.add_get("/api/network/egress", handle_network_egress)
+    app.router.add_post("/api/ping", handle_ping)
 
     # Multi-instance routes
     app.router.add_get("/api/instances", handle_list_instances)
@@ -2600,6 +2962,12 @@ def create_app(
     app.router.add_get("/api/instances/{id}/afk", handle_instance_afk_get)
     app.router.add_post("/api/instances/{id}/afk", handle_instance_afk_save)
     app.router.add_get("/api/instances/{id}/telemetry", handle_instance_telemetry)
+    app.router.add_get("/api/instances/{id}/ping", handle_instance_ping)
+    app.router.add_get("/api/instances/{id}/packet-tap", handle_instance_packet_tap_get)
+    app.router.add_post("/api/instances/{id}/packet-tap/clear", handle_instance_packet_tap_clear)
+    app.router.add_get("/api/instances/{id}/waypoints", handle_instance_waypoints_get)
+    app.router.add_post("/api/instances/{id}/waypoints", handle_instance_waypoints_add)
+    app.router.add_delete("/api/instances/{id}/waypoints/{wp_id}", handle_instance_waypoints_delete)
     app.router.add_post("/api/instances/{id}/respawn", handle_instance_respawn)
     app.router.add_post("/api/instances/{id}/block/interact", handle_instance_block_interact)
     app.router.add_patch("/api/instances/{id}", handle_instance_update)

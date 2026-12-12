@@ -428,13 +428,17 @@ class AesCfb8Cipher:
         return self._decryptor.update(data)
 
 
-def encode_packet(packet_id: int, payload: bytes = b"") -> bytes:
+def _encode_packet_frame(packet_id: int, payload: bytes = b"") -> tuple[bytes, int]:
     packet = BufferWriter()
     packet.write_varint(packet_id)
     body = packet.getvalue() + payload
     header = BufferWriter()
     header.write_varint(len(body))
-    return header.getvalue() + body
+    return header.getvalue() + body, len(body)
+
+
+def encode_packet(packet_id: int, payload: bytes = b"") -> bytes:
+    return _encode_packet_frame(packet_id, payload)[0]
 
 
 class PacketStream:
@@ -448,6 +452,7 @@ class PacketStream:
         writer: asyncio.StreamWriter,
         max_packet_size: int = DEFAULT_MAX_PACKET_SIZE,
         write_timeout: float = 15.0,
+        on_write_meta: Callable[[int, int], None] | None = None,
     ) -> None:
         if max_packet_size < 1:
             raise ValueError("max_packet_size must be positive")
@@ -461,6 +466,8 @@ class PacketStream:
         self._write_lock = asyncio.Lock()
         self._rx_buf = bytearray()
         self._rx_pos = 0
+        self._on_write_meta = on_write_meta
+        self._on_write_tap: Callable[[int, int, bytes], None] | None = None
 
     @property
     def max_packet_size(self) -> int:
@@ -613,13 +620,24 @@ class PacketStream:
             on_packet_meta(packet_id, length, False)
         return packet_id, payload
 
-    async def write_packet(self, packet_id: int, payload: bytes = b"") -> None:
-        frame = encode_packet(packet_id, payload)
+    async def write_packet(
+        self,
+        packet_id: int,
+        payload: bytes = b"",
+        *,
+        on_write_meta: Callable[[int, int], None] | None = None,
+    ) -> None:
+        frame, body_len = _encode_packet_frame(packet_id, payload)
         async with self._write_lock:
             if self._cipher is not None:
                 frame = self._cipher.encrypt(frame)
             self._writer.write(frame)
             await asyncio.wait_for(self._writer.drain(), timeout=self._write_timeout)
+        meta_cb = self._on_write_meta if on_write_meta is None else on_write_meta
+        if meta_cb is not None:
+            meta_cb(packet_id, body_len)
+        if self._on_write_tap is not None:
+            self._on_write_tap(packet_id, body_len, payload)
 
     async def close(self) -> None:
         self._writer.close()
@@ -645,6 +663,15 @@ def encode_c17_custom_payload(channel: str, data: bytes) -> bytes:
     writer.write_short(len(data))
     writer.write_bytes(data)
     return writer.getvalue()
+
+
+def decode_c17_custom_payload(payload: bytes) -> tuple[str, bytes]:
+    reader = BufferReader(payload)
+    channel = reader.read_string(20)
+    length = reader.read_short()
+    if length < 0:
+        raise ValueError("Negative client custom payload length")
+    return channel, reader.read_bytes(length)
 
 
 def _read_fml_string(reader: BufferReader) -> str:
@@ -921,6 +948,7 @@ _CHAT_TRANSLATIONS: dict[str, str] = {
     "chat.type.emote": "* %s %s",
     "chat.type.announcement": "[%s] %s",
     "chat.type.admin": "[%s: %s]",
+    "commands.seed.success": "Seed: %s",
     "commands.message.display.incoming": "%s whispers to you: %s",
     "commands.message.display.outgoing": "You whisper to %s: %s",
     "multiplayer.player.joined": "%s joined the game",

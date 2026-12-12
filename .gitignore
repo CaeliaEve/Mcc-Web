@@ -23,5 +23,6 @@ quest_choice_presets.json
 audit_log.jsonl
 afk_config.json
 vending_auto_buy.json
+waypoints.json
 backups/
 *.mcc-backup.json

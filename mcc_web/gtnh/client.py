@@ -13,8 +13,11 @@ import time
 from collections import deque
 from collections.abc import Awaitable, Callable, Mapping
 from contextlib import suppress
+from datetime import datetime, timezone
 from inspect import isawaitable
 from pathlib import Path
+import secrets
+import tempfile
 from typing import Any
 
 from mcc_web.ring_buffer import RingBuffer
@@ -30,6 +33,10 @@ from .auth import (
 )
 from .catalog import ItemCatalog
 from .inventory import InventoryManager
+from .network import (
+    open_proxied_connection,
+    resolve_minecraft_srv,
+)
 from .protocol import (
     HANDSHAKE_C2S_HANDSHAKE,
     LOGIN_C2S_ENCRYPTION_RESPONSE,
@@ -66,6 +73,7 @@ from .protocol import (
     PLAY_S2C_WINDOW_ITEMS,
     ItemWireFormat,
     PacketStream,
+    _encode_packet_frame,
     build_chat,
     build_client_status,
     build_close_window,
@@ -80,6 +88,7 @@ from .protocol import (
     build_player_block_placement,
     build_player_on_ground,
     build_player_pos_look,
+    decode_c17_custom_payload,
     decode_s3f_custom_payload,
     encode_c17_custom_payload,
     extract_chat_text,
@@ -109,6 +118,15 @@ from .shared_store import SharedServerData, SharedServerStore, make_server_key
 
 
 VALID_MODES = ("afk", "gtnh_interactive")
+VALID_WAYPOINT_CATEGORIES: tuple[str, ...] = ("vein", "machine", "death", "vending", "custom")
+MAX_WAYPOINTS = 500
+DEFAULT_PLUGIN_CHANNELS: tuple[str, ...] = (
+    "FML|HS",
+    "FML",
+    "BQ_NET_CHAN",
+    "VM_NET_CHAN",
+    "modularui2",
+)
 _STOP_TOTAL_TIMEOUT = 2.8
 _BEFORE_STOP_HOOK_TIMEOUT = 1.2
 _RUNNER_CANCEL_TIMEOUT = 1.2
@@ -119,6 +137,16 @@ _MAX_ONLINE_PLAYERS = 256
 _TPS_WINDOW_SIZE = 15
 _TELEMETRY_EMIT_INTERVAL = 1.0
 _UI_COALESCE_DELAY = 0.03
+_COORD_MIN = -2147483648
+_COORD_MAX = 2147483647
+_INT64_MIN = -(1 << 63)
+_INT64_MAX = (1 << 63) - 1
+_MAX_CHANNEL_STATS = 256
+_MC_STRIP_RE = re.compile(r"\u00a7.")
+_SEED_RECEIPT_RE = re.compile(
+    r"^(?:seed|世界种子|地图种子|种子)\s*[:：]\s*\[?\s*([+-]?\d{1,20})\s*\]?\.?$",
+    re.IGNORECASE,
+)
 
 HANDLED_PLAY_PACKET_IDS: frozenset[int] = frozenset({
     PLAY_S2C_KEEP_ALIVE,
@@ -159,9 +187,556 @@ def _configure_socket(writer: asyncio.StreamWriter | Any) -> None:
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT, 3)
 
 
+def _format_packet_hex(packet_id: int) -> str:
+    if 0 <= packet_id <= 0xFF:
+        return f"0x{packet_id:02X}"
+    return f"0x{packet_id & 0xFFFFFFFF:X}"
+
+
+class PacketTap:
+    """Bounded in-memory Play-phase packet metadata tap (never stores payload bytes or secrets)."""
+
+    def __init__(self, maxlen: int = 256) -> None:
+        if maxlen < 1:
+            raise ValueError("PacketTap maxlen must be positive")
+        self._entries: deque[dict[str, Any]] = deque(maxlen=int(maxlen))
+        self._seq: int = 0
+        self.total_rx: int = 0
+        self.total_tx: int = 0
+        self.skipped_rx: int = 0
+        self.bytes_rx: int = 0
+        self.bytes_tx: int = 0
+        self.bytes_skipped: int = 0
+        self.channel_counts: dict[str, int] = {}
+
+    def _bump_channel(self, channel: str) -> None:
+        if not channel:
+            return
+        if channel in self.channel_counts or len(self.channel_counts) < _MAX_CHANNEL_STATS:
+            self.channel_counts[channel] = self.channel_counts.get(channel, 0) + 1
+
+    def record_rx(
+        self,
+        packet_id: int,
+        size: int,
+        *,
+        skipped: bool = False,
+        channel: str | None = None,
+        discriminator: int | None = None,
+    ) -> dict[str, Any]:
+        self._seq += 1
+        pkt_size = max(0, int(size))
+        is_skipped = bool(skipped)
+        self.total_rx += 1
+        self.bytes_rx += pkt_size
+        if is_skipped:
+            self.skipped_rx += 1
+            self.bytes_skipped += pkt_size
+        if channel:
+            self._bump_channel(channel)
+        entry: dict[str, Any] = {
+            "seq": self._seq,
+            "ts": time.time(),
+            "dir": "s2c",
+            "packet_id": int(packet_id),
+            "packet_hex": _format_packet_hex(int(packet_id)),
+            "size": pkt_size,
+            "skipped": is_skipped,
+            "channel": channel,
+            "discriminator": discriminator,
+        }
+        self._entries.append(entry)
+        return entry
+
+    def annotate_channel(
+        self,
+        entry: dict[str, Any] | None,
+        channel: str,
+        discriminator: int | None,
+    ) -> None:
+        if entry is None:
+            return
+        if entry.get("channel") is None and channel:
+            self._bump_channel(channel)
+        entry["channel"] = channel
+        entry["discriminator"] = discriminator
+
+    def record_tx(
+        self,
+        packet_id: int,
+        size: int,
+        *,
+        channel: str | None = None,
+        discriminator: int | None = None,
+    ) -> dict[str, Any]:
+        self._seq += 1
+        pkt_size = max(0, int(size))
+        self.total_tx += 1
+        self.bytes_tx += pkt_size
+        if channel:
+            self._bump_channel(channel)
+        entry: dict[str, Any] = {
+            "seq": self._seq,
+            "ts": time.time(),
+            "dir": "c2s",
+            "packet_id": int(packet_id),
+            "packet_hex": _format_packet_hex(int(packet_id)),
+            "size": pkt_size,
+            "skipped": False,
+            "channel": channel,
+            "discriminator": discriminator,
+        }
+        self._entries.append(entry)
+        return entry
+
+    def stats(self) -> dict[str, Any]:
+        return {
+            "total_rx": self.total_rx,
+            "total_tx": self.total_tx,
+            "skipped_rx": self.skipped_rx,
+            "bytes_rx": self.bytes_rx,
+            "bytes_tx": self.bytes_tx,
+            "bytes_skipped": self.bytes_skipped,
+            "channel_counts": dict(self.channel_counts),
+            "buffered": len(self._entries),
+            "capacity": self._entries.maxlen or 256,
+        }
+
+    def get_entries(
+        self,
+        *,
+        limit: int = 100,
+        direction: str = "all",
+        channel: str = "",
+        include_skipped: bool = True,
+    ) -> list[dict[str, Any]]:
+        norm_dir = direction.strip().lower() or "all"
+        if norm_dir not in ("all", "s2c", "c2s"):
+            raise ValueError("dir must be 'all', 's2c', or 'c2s'")
+        if limit < 1:
+            return []
+        chan_filter = channel.strip()
+        matched: list[dict[str, Any]] = []
+        for item in self._entries:
+            if norm_dir != "all" and item["dir"] != norm_dir:
+                continue
+            if not include_skipped and item["skipped"]:
+                continue
+            if chan_filter and item["channel"] != chan_filter:
+                continue
+            matched.append(dict(item))
+        return matched[-limit:]
+
+    def snapshot(
+        self,
+        *,
+        limit: int = 100,
+        direction: str = "all",
+        channel: str = "",
+        include_skipped: bool = True,
+    ) -> dict[str, Any]:
+        return {
+            "stats": self.stats(),
+            "entries": self.get_entries(
+                limit=limit,
+                direction=direction,
+                channel=channel,
+                include_skipped=include_skipped,
+            ),
+        }
+
+    def clear(self) -> None:
+        self._entries.clear()
+        self._seq = 0
+        self.total_rx = 0
+        self.total_tx = 0
+        self.skipped_rx = 0
+        self.bytes_rx = 0
+        self.bytes_tx = 0
+        self.bytes_skipped = 0
+        self.channel_counts.clear()
+
+
+def _validate_int_coord(value: Any, field: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{field} must be an integer")
+    if not _COORD_MIN <= value <= _COORD_MAX:
+        raise ValueError(f"{field} must fit in a signed 32-bit integer")
+    return value
+
+
+class WaypointStore:
+    """Per-instance persistent coordinate book backed by atomic 0600 JSON writes."""
+
+    def __init__(
+        self,
+        path: str | Path | None = None,
+        *,
+        max_entries: int = MAX_WAYPOINTS,
+    ) -> None:
+        if max_entries < 1:
+            raise ValueError("max_entries must be positive")
+        self._path: Path | None = Path(path) if path else None
+        self._max_entries = int(max_entries)
+        self._items: list[dict[str, Any]] = self._load()
+
+    @staticmethod
+    def _normalize_item(raw: Any) -> dict[str, Any]:
+        if not isinstance(raw, dict):
+            raise ValueError("Waypoint must be an object")
+        wp_id = raw.get("id")
+        if not isinstance(wp_id, str) or not 1 <= len(wp_id.strip()) <= 64:
+            raise ValueError("Invalid waypoint id")
+        raw_label = raw.get("label")
+        if not isinstance(raw_label, str):
+            raise ValueError("label must be a string")
+        clean_label = re.sub(r"[\r\n\x00]+", " ", raw_label).strip()
+        if not 1 <= len(clean_label) <= 120:
+            raise ValueError("label must be 1 to 120 characters")
+        category = raw.get("category", "custom")
+        if not isinstance(category, str) or category not in VALID_WAYPOINT_CATEGORIES:
+            raise ValueError(f"category must be one of {', '.join(VALID_WAYPOINT_CATEGORIES)}")
+        dim = _validate_int_coord(raw.get("dim", 0), "dim")
+        x = _validate_int_coord(raw.get("x"), "x")
+        y = _validate_int_coord(raw.get("y"), "y")
+        z = _validate_int_coord(raw.get("z"), "z")
+        raw_note = raw.get("note", "")
+        if raw_note is None:
+            raw_note = ""
+        if not isinstance(raw_note, str):
+            raise ValueError("note must be a string")
+        clean_note = raw_note.replace("\x00", "").strip()
+        if len(clean_note) > 500:
+            raise ValueError("note must be at most 500 characters")
+        created_at = raw.get("created_at")
+        if not isinstance(created_at, str) or not created_at.strip():
+            created_at = datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+        return {
+            "id": wp_id.strip(),
+            "label": clean_label,
+            "category": category,
+            "dim": dim,
+            "x": x,
+            "y": y,
+            "z": z,
+            "note": clean_note,
+            "created_at": created_at,
+        }
+
+    def _load(self) -> list[dict[str, Any]]:
+        if self._path is None or not self._path.is_file():
+            return []
+        try:
+            parsed = json.loads(self._path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, RecursionError):
+            return []
+        raw_list = parsed.get("waypoints") if isinstance(parsed, dict) else parsed
+        if not isinstance(raw_list, list):
+            return []
+        loaded: list[dict[str, Any]] = []
+        seen_ids: set[str] = set()
+        for entry in raw_list:
+            try:
+                norm = self._normalize_item(entry)
+            except ValueError:
+                continue
+            if norm["id"] in seen_ids:
+                continue
+            seen_ids.add(norm["id"])
+            loaded.append(norm)
+        return loaded[-self._max_entries :]
+
+    def _save(self, items: list[dict[str, Any]]) -> None:
+        if self._path is not None:
+            path = self._path
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temporary: Path | None = None
+            try:
+                with tempfile.NamedTemporaryFile(
+                    mode="w",
+                    encoding="utf-8",
+                    dir=path.parent,
+                    prefix=f".{path.name}.",
+                    suffix=".tmp",
+                    delete=False,
+                ) as handle:
+                    temporary = Path(handle.name)
+                    if os.name == "posix":
+                        with suppress(OSError):
+                            os.fchmod(handle.fileno(), 0o600)
+                    json.dump({"waypoints": items}, handle, indent=2, ensure_ascii=False)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                if os.name == "posix":
+                    with suppress(OSError):
+                        temporary.chmod(0o600)
+                os.replace(temporary, path)
+                temporary = None
+            finally:
+                if temporary is not None:
+                    with suppress(OSError):
+                        temporary.unlink()
+        self._items = items
+
+    def reload(self) -> None:
+        self._items = self._load()
+
+    def list_waypoints(self, category: str | None = None) -> list[dict[str, Any]]:
+        if category is not None and category.strip():
+            cat = category.strip()
+            if cat not in VALID_WAYPOINT_CATEGORIES:
+                raise ValueError(f"category must be one of {', '.join(VALID_WAYPOINT_CATEGORIES)}")
+            return [dict(item) for item in self._items if item["category"] == cat]
+        return [dict(item) for item in self._items]
+
+    def add_waypoint(
+        self,
+        *,
+        label: str,
+        x: int,
+        y: int,
+        z: int,
+        dim: int = 0,
+        category: str = "custom",
+        note: str = "",
+    ) -> dict[str, Any]:
+        existing_ids = {item["id"] for item in self._items}
+        wp_id = secrets.token_hex(6)
+        while wp_id in existing_ids:
+            wp_id = secrets.token_hex(6)
+        normalized = self._normalize_item(
+            {
+                "id": wp_id,
+                "label": label,
+                "category": category,
+                "dim": dim,
+                "x": x,
+                "y": y,
+                "z": z,
+                "note": note,
+                "created_at": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+            }
+        )
+        next_items = [*self._items, normalized][-self._max_entries :]
+        self._save(next_items)
+        return dict(normalized)
+
+    def delete_waypoint(self, wp_id: str) -> bool:
+        if not isinstance(wp_id, str) or not wp_id.strip():
+            return False
+        target = wp_id.strip()
+        remaining = [item for item in self._items if item["id"] != target]
+        if len(remaining) == len(self._items):
+            return False
+        self._save(remaining)
+        return True
+
+
+def compute_mod_diff(
+    baseline_mods: Mapping[str, str],
+    remote_mods: Mapping[str, str],
+) -> dict[str, dict[str, Any]]:
+    added = {k: remote_mods[k] for k in sorted(remote_mods.keys() - baseline_mods.keys())}
+    removed = {k: baseline_mods[k] for k in sorted(baseline_mods.keys() - remote_mods.keys())}
+    changed = {
+        k: {"from": baseline_mods[k], "to": remote_mods[k]}
+        for k in sorted(baseline_mods.keys() & remote_mods.keys())
+        if baseline_mods[k] != remote_mods[k]
+    }
+    return {
+        "added": added,
+        "removed": removed,
+        "changed": changed,
+    }
+
+
+async def ping_minecraft_server(
+    host: str,
+    port: int = 25565,
+    *,
+    forge: bool = True,
+    timeout: float = 10.0,
+    proxy_url: str | None = None,
+    explicit_port: bool = False,
+) -> dict[str, Any]:
+    """Perform MC 1.7.10 Server List Ping (0x00 Status + 0x01 Ping/Pong) with SRV & proxy support."""
+    if not isinstance(host, str) or not host.strip():
+        raise ValueError("Server host is required")
+    clean_host = host.strip()
+    if any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in clean_host):
+        raise ValueError("Invalid server host")
+    if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
+        raise ValueError("Server port must be between 1 and 65535")
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError("timeout must be positive")
+
+    loop = asyncio.get_running_loop()
+    total_timeout = float(timeout)
+    deadline = loop.time() + total_timeout
+    srv_budget = min(2.0, max(0.2, total_timeout * 0.35))
+    resolved_host, resolved_port, used_srv = await resolve_minecraft_srv(
+        clean_host,
+        port,
+        explicit_port=explicit_port,
+        timeout=srv_budget,
+    )
+
+    conn_budget = max(0.2, deadline - loop.time())
+    reader, writer = await open_proxied_connection(
+        resolved_host,
+        resolved_port,
+        proxy_url=proxy_url,
+        connect_timeout=conn_budget,
+    )
+    _configure_socket(writer)
+    ping_stream = PacketStream(reader, writer, max_packet_size=LOGIN_MAX_PACKET_SIZE)
+    try:
+        io_budget = max(0.2, deadline - loop.time())
+        await asyncio.wait_for(
+            ping_stream.write_packet(
+                HANDSHAKE_C2S_HANDSHAKE,
+                build_handshake(clean_host, resolved_port, next_state=1, forge=bool(forge)),
+            ),
+            timeout=io_budget,
+        )
+        await asyncio.wait_for(
+            ping_stream.write_packet(0x00, b""),
+            timeout=max(0.2, deadline - loop.time()),
+        )
+        packet_id, payload = await asyncio.wait_for(
+            ping_stream.read_packet(),
+            timeout=max(0.2, deadline - loop.time()),
+        )
+        if packet_id != 0x00:
+            raise ConnectionError(f"Unexpected status response packet id: {packet_id}")
+        data = json.loads(parse_login_disconnect(payload))
+        if not isinstance(data, dict):
+            raise ConnectionError("Server status response is not a JSON object")
+
+        ver_raw = data.get("version")
+        if isinstance(ver_raw, dict):
+            ver_name = str(ver_raw.get("name", ""))
+            proto_val = ver_raw.get("protocol")
+            ver_proto = (
+                int(proto_val)
+                if isinstance(proto_val, int) and not isinstance(proto_val, bool)
+                else None
+            )
+        else:
+            ver_name = ""
+            ver_proto = None
+
+        raw_desc = data.get("description")
+        if isinstance(raw_desc, str):
+            motd_raw = raw_desc
+            motd = _MC_STRIP_RE.sub("", raw_desc)
+        elif isinstance(raw_desc, (dict, list)):
+            desc_json = json.dumps(raw_desc, ensure_ascii=False)
+            motd = extract_chat_text(desc_json, strip_colors=True)
+            motd_raw = extract_chat_text(desc_json, strip_colors=False)
+        else:
+            motd = ""
+            motd_raw = ""
+
+        players_raw = data.get("players")
+        online_count = 0
+        max_players = 0
+        sample_names: list[str] = []
+        if isinstance(players_raw, dict):
+            raw_online = players_raw.get("online", 0)
+            raw_max = players_raw.get("max", 0)
+            if isinstance(raw_online, int) and not isinstance(raw_online, bool):
+                online_count = max(0, raw_online)
+            if isinstance(raw_max, int) and not isinstance(raw_max, bool):
+                max_players = max(0, raw_max)
+            raw_sample = players_raw.get("sample")
+            if isinstance(raw_sample, list):
+                for item in raw_sample[:100]:
+                    if isinstance(item, dict) and isinstance(item.get("name"), str) and item["name"]:
+                        sample_names.append(item["name"])
+                    elif isinstance(item, str) and item:
+                        sample_names.append(item)
+
+        has_favicon = bool(isinstance(data.get("favicon"), str) and data["favicon"].strip())
+
+        modinfo_raw = data.get("modinfo")
+        mod_type = ""
+        mods: dict[str, str] = {}
+        if isinstance(modinfo_raw, dict):
+            if isinstance(modinfo_raw.get("type"), str):
+                mod_type = modinfo_raw["type"]
+            mod_list = modinfo_raw.get("modList")
+            if isinstance(mod_list, list):
+                for entry in mod_list:
+                    if isinstance(entry, dict) and isinstance(entry.get("modid"), str):
+                        mods[entry["modid"]] = str(entry.get("version", ""))
+
+        latency_ms: int | None = None
+        rem_ping = deadline - loop.time()
+        if rem_ping > 0.05:
+            ping_nonce = int(time.time() * 1000)
+            ping_budget = min(3.0, rem_ping)
+            try:
+                t0 = time.perf_counter()
+                await asyncio.wait_for(
+                    ping_stream.write_packet(0x01, struct.pack(">q", ping_nonce)),
+                    timeout=ping_budget,
+                )
+                pong_budget = min(3.0, max(0.05, deadline - loop.time()))
+                pong_id, pong_payload = await asyncio.wait_for(
+                    ping_stream.read_packet(),
+                    timeout=pong_budget,
+                )
+                elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                if pong_id == 0x01 and len(pong_payload) == 8:
+                    echoed = struct.unpack(">q", pong_payload)[0]
+                    if echoed == ping_nonce:
+                        latency_ms = max(0, int(round(elapsed_ms)))
+            except (
+                OSError,
+                asyncio.IncompleteReadError,
+                asyncio.TimeoutError,
+                ValueError,
+                struct.error,
+                RuntimeError,
+            ):
+                latency_ms = None
+
+        return {
+            "host": clean_host,
+            "port": port,
+            "resolved_host": resolved_host,
+            "resolved_port": resolved_port,
+            "used_srv": used_srv,
+            "version": {
+                "name": ver_name,
+                "protocol": ver_proto,
+            },
+            "description": raw_desc,
+            "motd": motd,
+            "motd_raw": motd_raw,
+            "players": {
+                "online": online_count,
+                "max": max_players,
+                "sample": sample_names,
+            },
+            "has_favicon": has_favicon,
+            "modinfo": {
+                "mod_type": mod_type,
+                "mod_count": len(mods),
+                "mods": mods,
+            },
+            "latency_ms": latency_ms,
+        }
+    finally:
+        with suppress(Exception):
+            await asyncio.wait_for(ping_stream.close(), timeout=1.0)
+
+
 class GtnhClient:
     HANDLED_PLAY_PACKET_IDS = HANDLED_PLAY_PACKET_IDS
     _configure_socket = staticmethod(_configure_socket)
+    _SEED_RECEIPT_RE = _SEED_RECEIPT_RE
 
     def __init__(
         self,
@@ -216,6 +791,7 @@ class GtnhClient:
         self._fml_override_dimension: int | None = None
         self.entity_id: int | None = None
         self.position: tuple[float, float, float] = (0.0, 0.0, 0.0)
+        self._raw_eye_y: float | None = None
         self.yaw: float = 0.0
         self.pitch: float = 0.0
         self._on_ground: bool = True
@@ -223,6 +799,9 @@ class GtnhClient:
         self.auth_session: AuthSession | None = None
         self.player_uuid: str = ""
         self.server_mods: dict[str, str] = {}
+        self.known_seed: str | None = None
+        self.packet_tap = PacketTap(maxlen=256)
+        self.waypoints = WaypointStore(Path(self.cwd) / "waypoints.json" if self.cwd else None)
         self._channel_handlers: dict[str, list[Callable[[bytes], Any]]] = {}
         self._channel_send_locks: dict[str, asyncio.Lock] = {}
         self._on_online_hooks: list[Callable[[], None]] = []
@@ -236,7 +815,9 @@ class GtnhClient:
         self._in_play: bool = False
         self._runner_task: asyncio.Task[None] | None = None
         self._state: str = "stopped"
-        self._extra_channels = ["FML|HS", "FML", "BQ_NET_CHAN", "VM_NET_CHAN", "modularui2"]
+        self._default_channels: tuple[str, ...] = DEFAULT_PLUGIN_CHANNELS
+        self._extra_channels = list(self._default_channels)
+        self._announced_channels: set[str] = set()
         self._lifecycle_lock = asyncio.Lock()
         self._mode_lock = asyncio.Lock()
         self._container_lock = asyncio.Lock()
@@ -370,11 +951,43 @@ class GtnhClient:
             "pending_auth": self.pending_auth,
             "auto_restart": self.auto_restart,
             "free_slots": self.inventory.free_player_slots(),
+            "known_seed": self.known_seed,
             "last_gui_status": self.afk.last_gui_status,
             "last_radar_status": self.afk.last_radar_status,
             "afk": self.afk.get_status(),
             "telemetry": self._telemetry_summary(),
         }
+
+    def current_position_snapshot(self) -> dict[str, int] | None:
+        if self.in_game_status != "online":
+            return None
+        px, py, pz = self.position
+        if not self._pos_synced and (px, py, pz) == (0.0, 0.0, 0.0):
+            return None
+        if not (math.isfinite(px) and math.isfinite(py) and math.isfinite(pz)):
+            return None
+        if self._raw_eye_y is not None and abs(py - self._raw_eye_y) < 1e-9:
+            feet_y = math.floor(py - 1.62 + 1e-6)
+        else:
+            feet_y = math.floor(py)
+        return {
+            "dim": int(self.dimension),
+            "x": math.floor(px),
+            "y": feet_y,
+            "z": math.floor(pz),
+        }
+
+    def known_mod_list(self) -> dict[str, str]:
+        if self.server_mods:
+            return dict(self.server_mods)
+        if self._handshake_mods:
+            return dict(self._handshake_mods)
+        cached = self._load_cached_mod_list()
+        if cached:
+            return cached
+        if self.client_mods:
+            return dict(self.client_mods)
+        return {}
 
     @property
     def is_dead(self) -> bool:
@@ -393,6 +1006,7 @@ class GtnhClient:
             "estimated_tps": self._estimated_tps,
             "online_count": len(self._online_players),
             "self_ping": self._self_ping,
+            "known_seed": self.known_seed,
         }
 
     def telemetry_snapshot(self) -> dict[str, Any]:
@@ -824,6 +1438,7 @@ class GtnhClient:
         if server_changed and not is_live:
             self.release_shared_data()
             self.server_mods.clear()
+            self.known_seed = None
             self.inventory.item_registry = {}
             quests = getattr(self, "quests", None)
             if quests is not None and hasattr(quests, "_reset"):
@@ -831,6 +1446,8 @@ class GtnhClient:
             vending = getattr(self, "vending", None)
             if vending is not None:
                 vending._clear_trade_db(release_shared=False)
+        elif server_changed:
+            self.known_seed = None
         if server_changed and reset_vending:
             vending = getattr(self, "vending", None)
             if vending is not None:
@@ -1010,6 +1627,7 @@ class GtnhClient:
 
     async def _close_stream(self, *, timeout: float = _CLOSE_STREAM_TIMEOUT) -> None:
         self._in_play = False
+        self._announced_channels.clear()
         stream = self._stream
         if stream is not None:
             if self._stream is stream:
@@ -1030,6 +1648,8 @@ class GtnhClient:
         self._state = "starting" if reconnecting else "stopped"
         self.in_game_status = "offline"
         self.start_time = None
+        self._raw_eye_y = None
+        self._announced_channels.clear()
         self.item_format = ItemWireFormat()
         await self._cancel_ui_coalescer_async(reset_timestamps=True)
         self._reset_container_session(emit=True)
@@ -1195,36 +1815,15 @@ class GtnhClient:
 
     async def _query_server_mod_list_once(self) -> dict[str, str]:
         ping_timeout = min(max(self.connect_timeout, 10.0), 15.0)
-        reader, writer = await asyncio.wait_for(
-            asyncio.open_connection(self.server_host, self.server_port),
+        result = await ping_minecraft_server(
+            self.server_host,
+            self.server_port,
+            forge=self.forge,
             timeout=ping_timeout,
         )
-        _configure_socket(writer)
-        ping_stream = PacketStream(reader, writer, max_packet_size=LOGIN_MAX_PACKET_SIZE)
-        try:
-            await ping_stream.write_packet(
-                HANDSHAKE_C2S_HANDSHAKE,
-                build_handshake(self.server_host, self.server_port, next_state=1, forge=True),
-            )
-            await ping_stream.write_packet(0x00, b"")
-            packet_id, payload = await asyncio.wait_for(ping_stream.read_packet(), timeout=ping_timeout)
-            if packet_id != 0x00:
-                raise ConnectionError(f"Unexpected status ping packet id: {packet_id}")
-            data = json.loads(parse_login_disconnect(payload))
-            if not isinstance(data, dict):
-                return {}
-            modinfo = data.get("modinfo")
-            mod_list = modinfo.get("modList") if isinstance(modinfo, dict) else None
-            if not isinstance(mod_list, list):
-                return {}
-            mods: dict[str, str] = {}
-            for entry in mod_list:
-                if isinstance(entry, dict) and isinstance(entry.get("modid"), str):
-                    mods[entry["modid"]] = str(entry.get("version", ""))
-            return mods
-        finally:
-            with suppress(Exception):
-                await asyncio.wait_for(ping_stream.close(), timeout=1.0)
+        modinfo = result.get("modinfo")
+        mods = modinfo.get("mods") if isinstance(modinfo, dict) else None
+        return dict(mods) if isinstance(mods, dict) else {}
 
     async def _query_server_mod_list(self) -> tuple[dict[str, str], bool]:
         """Query MC 1.7.10 Server List Ping (next_state=1) to discover FML modinfo.
@@ -1291,9 +1890,20 @@ class GtnhClient:
             self._log(f"Loaded {len(self._handshake_mods)} Forge mods from {source}.")
         self._update_item_format(self._handshake_mods)
 
-        reader, writer = await asyncio.wait_for(
-            asyncio.open_connection(self.server_host, self.server_port),
-            timeout=self.connect_timeout,
+        srv_timeout = min(2.0, max(0.5, self.connect_timeout * 0.25))
+        resolved_host, resolved_port, used_srv = await resolve_minecraft_srv(
+            self.server_host,
+            self.server_port,
+            timeout=srv_timeout,
+        )
+        if used_srv:
+            self._log(
+                f"Resolved SRV _minecraft._tcp.{self.server_host} -> {resolved_host}:{resolved_port}."
+            )
+        reader, writer = await open_proxied_connection(
+            resolved_host,
+            resolved_port,
+            connect_timeout=self.connect_timeout,
         )
         _configure_socket(writer)
         self._log(f"Connected to {self.target_server}, logging in as {auth.username}...")
@@ -1304,7 +1914,7 @@ class GtnhClient:
         self._reset_fml_state()
         await stream.write_packet(
             HANDSHAKE_C2S_HANDSHAKE,
-            build_handshake(self.server_host, self.server_port, next_state=2, forge=self.forge),
+            build_handshake(self.server_host, resolved_port, next_state=2, forge=self.forge),
         )
         await stream.write_packet(LOGIN_C2S_START, build_login_start(auth.username))
         login_timeout = max(self.connect_timeout, 60.0)
@@ -1388,27 +1998,53 @@ class GtnhClient:
 
     async def _play_loop(self, stream: PacketStream) -> None:
         fml_state = "HELLO"
+        prev_write_tap = getattr(stream, "_on_write_tap", None)
+        stream._on_write_tap = self._record_c2s_packet
         tick_task = asyncio.create_task(self._player_tick_loop(stream))
         try:
             await self._play_loop_body(stream, fml_state)
         finally:
+            if getattr(stream, "_on_write_tap", None) == self._record_c2s_packet:
+                stream._on_write_tap = prev_write_tap
             self._pos_synced = False
+            self._raw_eye_y = None
             await self._cancel_ui_coalescer_async()
             tick_task.cancel()
             with suppress(asyncio.CancelledError):
                 await tick_task
+
+    def _record_c2s_packet(self, packet_id: int, body_len: int, payload: bytes) -> None:
+        channel: str | None = None
+        discriminator: int | None = None
+        if packet_id == PLAY_C2S_CUSTOM_PAYLOAD:
+            with suppress(ValueError, struct.error, IndexError):
+                ch, data = decode_c17_custom_payload(payload)
+                channel = ch
+                discriminator = data[0] if data else None
+        self.packet_tap.record_tx(
+            packet_id,
+            body_len,
+            channel=channel,
+            discriminator=discriminator,
+        )
 
     def _handled_play_packet_ids(self) -> frozenset[int]:
         return self.HANDLED_PLAY_PACKET_IDS
 
     async def _play_loop_body(self, stream: PacketStream, fml_state: str) -> None:
         handled_ids = self._handled_play_packet_ids()
+        last_rx_entry: list[dict[str, Any] | None] = [None]
+
+        def _on_rx_meta(pid: int, length: int, skipped: bool) -> None:
+            last_rx_entry[0] = self.packet_tap.record_rx(pid, length, skipped=skipped)
+
         while self._stream is stream:
             online = self.in_game_status == "online"
             timeout = self.read_timeout if online else self.handshake_timeout
             idle_timeout = min(timeout, 45.0) if (not online and timeout > 0) else (timeout if timeout > 0 else None)
             last_progress_bytes = 0
             last_progress_ts = time.monotonic()
+            last_rx_entry[0] = None
 
             def _on_handshake_progress(received: int, total: int) -> None:
                 nonlocal last_progress_bytes, last_progress_ts
@@ -1428,6 +2064,7 @@ class GtnhClient:
                     idle_timeout=idle_timeout,
                     on_progress=None if online else _on_handshake_progress,
                     keep_packet_ids=handled_ids,
+                    on_packet_meta=_on_rx_meta,
                 )
             except asyncio.TimeoutError:
                 if online:
@@ -1435,210 +2072,321 @@ class GtnhClient:
                 else:
                     self._log(f"FML handshake stalled (no data for {int(idle_timeout or timeout)}s), reconnecting...")
                 return
-            if packet_id == PLAY_S2C_KEEP_ALIVE:
-                await stream.write_packet(PLAY_C2S_KEEP_ALIVE, build_keep_alive(parse_keep_alive(payload)))
-            elif packet_id == PLAY_S2C_JOIN_GAME:
-                game = parse_join_game(payload)
-                self._retry_count = 0
-                self._kicked_no_relog = False
-                self.entity_id = int(game["entity_id"])
-                dim = int(game["dimension"])
-                if (
-                    not game.get("has_int32_dimension")
-                    and self._fml_override_dimension is not None
-                    and (self._fml_override_dimension & 0xFF) == (dim & 0xFF)
-                ):
-                    dim = self._fml_override_dimension
-                self.dimension = dim
-                self._state = "running"
-                became_online = self.in_game_status != "online"
-                self.in_game_status = "online"
-                self._log(f"{self.player} joined {self.target_server} (dimension {self.dimension}).")
-                self.emit_event("status", self.get_status())
-                if became_online:
-                    for hook in list(self._on_online_hooks):
-                        with suppress(Exception):
-                            hook()
-            elif packet_id == PLAY_S2C_RESPAWN:
-                self._pos_synced = False
-                self._tps_samples.clear()
-                self._estimated_tps = None
-                self._reset_container_session(emit=True)
-                self.dimension = int(parse_respawn(payload)["dimension"])
-                for hook in list(self._on_dimension_change_hooks):
-                    with suppress(Exception):
-                        res = hook(self.dimension)
-                        if isawaitable(res):
-                            await res
-                self.emit_event("status", self.get_status())
-            elif packet_id == PLAY_S2C_TIME_UPDATE:
-                try:
-                    time_data = parse_time_update(payload)
-                except (ValueError, struct.error, IndexError) as error:
-                    self._record_malformed_packet(packet_id, payload, error)
-                else:
-                    self._handle_time_update(time_data["world_age"], time_data["time_of_day"])
-            elif packet_id == PLAY_S2C_UPDATE_HEALTH:
-                try:
-                    hp_data = parse_update_health(payload)
-                except (ValueError, struct.error, IndexError) as error:
-                    self._record_malformed_packet(packet_id, payload, error)
-                else:
-                    if await self._handle_update_health(
-                        float(hp_data["health"]), int(hp_data["food"]), float(hp_data["saturation"]),
-                    ):
-                        return
-            elif packet_id == PLAY_S2C_SET_EXPERIENCE:
-                try:
-                    xp_data = parse_set_experience(payload)
-                except (ValueError, struct.error, IndexError) as error:
-                    self._record_malformed_packet(packet_id, payload, error)
-                else:
-                    self._handle_set_experience(
-                        float(xp_data["progress"]), int(xp_data["level"]), int(xp_data["total_xp"]),
-                    )
-            elif packet_id == PLAY_S2C_PLAYER_LIST_ITEM:
-                try:
-                    entry = parse_player_list_item(payload)
-                except (ValueError, struct.error, IndexError) as error:
-                    self._record_malformed_packet(packet_id, payload, error)
-                else:
-                    self._handle_player_list_item(
-                        str(entry["name"]), bool(entry["online"]), int(entry["ping"]),
-                    )
-            elif packet_id == PLAY_S2C_CHAT:
-                raw_json = parse_chat(payload)
-                plain = extract_chat_text(raw_json, strip_colors=True)
-                formatted = extract_chat_text(raw_json, strip_colors=False)
-                self._log(plain, raw=formatted)
-                self.emit_event("chat", {"text": plain, "raw": formatted})
-            elif packet_id == PLAY_S2C_PLAYER_POS_LOOK:
-                pos = parse_player_pos_look(payload)
-                x, y, z = float(pos["x"]), float(pos["y"]), float(pos["z"])
-                self.position = (x, y, z)
-                self.yaw = float(pos["yaw"])
-                self.pitch = float(pos["pitch"])
-                self._on_ground = bool(pos["on_ground"])
-                await stream.write_packet(
-                    PLAY_C2S_PLAYER_POS_LOOK,
-                    build_player_pos_look(x, y - 1.62, y, z, self.yaw, self.pitch, self._on_ground),
-                )
-                self._pos_synced = True
-            elif packet_id == PLAY_S2C_HELD_ITEM_CHANGE:
-                self.inventory.on_held_item_change(parse_held_item_change(payload))
-                had_container_dirty = self._container_dirty and self.container_open
-                await self._cancel_ui_coalescer_async()
-                self._emit_inventory()
-                if had_container_dirty:
-                    self._emit_container()
-            elif packet_id == PLAY_S2C_OPEN_WINDOW:
-                try:
-                    window = parse_open_window(payload)
-                except (ValueError, struct.error, IndexError) as error:
-                    self._record_malformed_packet(packet_id, payload, error)
-                else:
-                    wid = int(window["window_id"])
-                    wtype = int(window["window_type"])
-                    title = str(window["title"])
-                    slot_count = int(window["slot_count"])
-                    info = (wid, title, slot_count)
-                    await self._cancel_ui_coalescer_async()
-                    self.inventory.on_open_window(wid, title, slot_count, window_type=wtype)
-                    if (
-                        self._container_opening
-                        and self._container_open_waiter is not None
-                        and not self._container_open_waiter.done()
-                    ):
-                        self._container_window_id = wid
-                        self._container_window_type = wtype
-                        self._container_open = True
-                        self._container_open_waiter.set_result(wid)
-                    elif self._container_open and self._container_window_id != wid:
-                        self._reset_container_session(emit=True)
-                    for hook in list(self._on_window_open_hooks):
-                        with suppress(Exception):
-                            res = hook(*info)
-                            if isawaitable(res):
-                                await res
-                    self._emit_inventory()
-            elif packet_id == PLAY_S2C_CLOSE_WINDOW:
-                closed_wid = parse_close_window(payload)
-                await self._cancel_ui_coalescer_async()
-                self.inventory.on_close_window(closed_wid)
-                if self._container_window_id is not None and closed_wid == self._container_window_id:
-                    self._reset_container_session(emit=True)
-                for hook in list(self._on_window_close_hooks):
-                    with suppress(Exception):
-                        res = hook(closed_wid)
-                        if isawaitable(res):
-                            await res
-                self._emit_inventory()
-            elif packet_id == PLAY_S2C_SET_SLOT:
-                try:
-                    slot_data = parse_set_slot(payload, item_format=self.item_format)
-                except (ValueError, struct.error, IndexError) as error:
-                    self._record_malformed_packet(packet_id, payload, error)
-                else:
-                    self.inventory.on_set_slot(**slot_data)
-                    include_container = self.container_open and (
-                        slot_data["window_id"] == self._container_window_id
-                        or (slot_data["window_id"] == -1 and slot_data["slot"] == -1)
-                    )
-                    self._coalesce_ui_emit(include_container=include_container)
-                    if slot_data["window_id"] > 0:
-                        for hook in list(self._on_window_slots_hooks):
-                            with suppress(Exception):
-                                res = hook(slot_data["window_id"])
-                                if isawaitable(res):
-                                    await res
-            elif packet_id == PLAY_S2C_WINDOW_ITEMS:
-                try:
-                    window_id, items, parse_error = parse_window_items_tolerant(
-                        payload, item_format=self.item_format
-                    )
-                except (ValueError, struct.error, IndexError) as error:
-                    self._record_malformed_packet(packet_id, payload, error)
-                else:
-                    self.inventory.on_window_items(window_id, items)
-                    had_container_dirty = self._container_dirty and self.container_open
-                    await self._cancel_ui_coalescer_async()
-                    self._emit_inventory()
-                    if self._container_open and window_id == self._container_window_id:
-                        if self._container_items_waiter is not None and not self._container_items_waiter.done():
-                            self._container_items_waiter.set_result(True)
-                        self._emit_container()
-                    elif had_container_dirty:
-                        self._emit_container()
-                    if window_id > 0:
-                        for hook in list(self._on_window_slots_hooks):
-                            with suppress(Exception):
-                                res = hook(window_id)
-                                if isawaitable(res):
-                                    await res
-                    if parse_error is not None:
-                        self._record_malformed_packet(packet_id, payload, parse_error)
-            elif packet_id == PLAY_S2C_CONFIRM_TRANSACTION:
-                self.inventory.on_confirm_transaction(**parse_confirm_transaction(payload))
-            elif packet_id == PLAY_S2C_CUSTOM_PAYLOAD:
-                try:
-                    channel, data = decode_s3f_custom_payload(payload)
-                except (ValueError, struct.error, IndexError) as error:
-                    self._record_malformed_packet(packet_id, payload, error)
-                    continue
-                if channel == "FML|HS":
-                    fml_state = await self._handle_fml_handshake(data, fml_state)
-                else:
-                    await self._dispatch_channel(channel, data)
-            elif packet_id == PLAY_S2C_DISCONNECT:
-                if not self.ignore_kick:
-                    self._kicked_no_relog = True
-                raw_json = parse_disconnect(payload)
-                reason = extract_chat_text(raw_json, strip_colors=True)
-                formatted_reason = extract_chat_text(raw_json, strip_colors=False)
-                self._handle_disconnect_reason(reason)
-                self.emit_event("disconnect_reason", {"reason": reason, "kicked": True})
-                self._log(f"Disconnected: {reason}", raw=f"\u00a7cDisconnected: \u00a7r{formatted_reason}")
+            rx_entry = last_rx_entry[0]
+            if rx_entry is not None and rx_entry.get("skipped"):
+                continue
+            keep_running, fml_state = await self._dispatch_play_packet(
+                stream, packet_id, payload, fml_state, rx_entry
+            )
+            if not keep_running:
                 return
+
+    async def _dispatch_play_packet(
+        self,
+        stream: PacketStream,
+        packet_id: int,
+        payload: bytes,
+        fml_state: str,
+        rx_entry: dict[str, Any] | None = None,
+    ) -> tuple[bool, str]:
+        if packet_id == PLAY_S2C_KEEP_ALIVE:
+            await stream.write_packet(PLAY_C2S_KEEP_ALIVE, build_keep_alive(parse_keep_alive(payload)))
+            return True, fml_state
+        if packet_id == PLAY_S2C_CUSTOM_PAYLOAD:
+            next_fml = await self._on_play_custom_payload(packet_id, payload, fml_state, rx_entry)
+            return True, next_fml
+        if packet_id == PLAY_S2C_TIME_UPDATE:
+            self._on_play_time_update(packet_id, payload)
+            return True, fml_state
+        if packet_id == PLAY_S2C_PLAYER_POS_LOOK:
+            await self._on_play_player_pos_look(stream, payload)
+            return True, fml_state
+        if packet_id == PLAY_S2C_CHAT:
+            self._on_play_chat(payload)
+            return True, fml_state
+        if packet_id == PLAY_S2C_SET_SLOT:
+            await self._on_play_set_slot(packet_id, payload)
+            return True, fml_state
+        if packet_id == PLAY_S2C_WINDOW_ITEMS:
+            await self._on_play_window_items(packet_id, payload)
+            return True, fml_state
+        if packet_id == PLAY_S2C_OPEN_WINDOW:
+            await self._on_play_open_window(packet_id, payload)
+            return True, fml_state
+        if packet_id == PLAY_S2C_CLOSE_WINDOW:
+            await self._on_play_close_window(payload)
+            return True, fml_state
+        if packet_id == PLAY_S2C_CONFIRM_TRANSACTION:
+            self.inventory.on_confirm_transaction(**parse_confirm_transaction(payload))
+            return True, fml_state
+        if packet_id == PLAY_S2C_HELD_ITEM_CHANGE:
+            await self._on_play_held_item_change(payload)
+            return True, fml_state
+        if packet_id == PLAY_S2C_UPDATE_HEALTH:
+            should_stop = await self._on_play_update_health(packet_id, payload)
+            return (not should_stop), fml_state
+        if packet_id == PLAY_S2C_SET_EXPERIENCE:
+            self._on_play_set_experience(packet_id, payload)
+            return True, fml_state
+        if packet_id == PLAY_S2C_PLAYER_LIST_ITEM:
+            self._on_play_player_list_item(packet_id, payload)
+            return True, fml_state
+        if packet_id == PLAY_S2C_JOIN_GAME:
+            self._on_play_join_game(payload)
+            return True, fml_state
+        if packet_id == PLAY_S2C_RESPAWN:
+            await self._on_play_respawn(payload)
+            return True, fml_state
+        if packet_id == PLAY_S2C_DISCONNECT:
+            self._on_play_disconnect(payload)
+            return False, fml_state
+        return True, fml_state
+
+    def _on_play_join_game(self, payload: bytes) -> None:
+        game = parse_join_game(payload)
+        self._retry_count = 0
+        self._kicked_no_relog = False
+        self.entity_id = int(game["entity_id"])
+        dim = int(game["dimension"])
+        if (
+            not game.get("has_int32_dimension")
+            and self._fml_override_dimension is not None
+            and (self._fml_override_dimension & 0xFF) == (dim & 0xFF)
+        ):
+            dim = self._fml_override_dimension
+        self.dimension = dim
+        self._state = "running"
+        became_online = self.in_game_status != "online"
+        self.in_game_status = "online"
+        self._log(f"{self.player} joined {self.target_server} (dimension {self.dimension}).")
+        self.emit_event("status", self.get_status())
+        if became_online:
+            for hook in list(self._on_online_hooks):
+                with suppress(Exception):
+                    hook()
+
+    async def _on_play_respawn(self, payload: bytes) -> None:
+        self._pos_synced = False
+        self._raw_eye_y = None
+        self._tps_samples.clear()
+        self._estimated_tps = None
+        self._reset_container_session(emit=True)
+        self.dimension = int(parse_respawn(payload)["dimension"])
+        for hook in list(self._on_dimension_change_hooks):
+            with suppress(Exception):
+                res = hook(self.dimension)
+                if isawaitable(res):
+                    await res
+        self.emit_event("status", self.get_status())
+
+    def _on_play_time_update(self, packet_id: int, payload: bytes) -> None:
+        try:
+            time_data = parse_time_update(payload)
+        except (ValueError, struct.error, IndexError) as error:
+            self._record_malformed_packet(packet_id, payload, error)
+        else:
+            self._handle_time_update(time_data["world_age"], time_data["time_of_day"])
+
+    async def _on_play_update_health(self, packet_id: int, payload: bytes) -> bool:
+        try:
+            hp_data = parse_update_health(payload)
+        except (ValueError, struct.error, IndexError) as error:
+            self._record_malformed_packet(packet_id, payload, error)
+            return False
+        return await self._handle_update_health(
+            float(hp_data["health"]),
+            int(hp_data["food"]),
+            float(hp_data["saturation"]),
+        )
+
+    def _on_play_set_experience(self, packet_id: int, payload: bytes) -> None:
+        try:
+            xp_data = parse_set_experience(payload)
+        except (ValueError, struct.error, IndexError) as error:
+            self._record_malformed_packet(packet_id, payload, error)
+        else:
+            self._handle_set_experience(
+                float(xp_data["progress"]),
+                int(xp_data["level"]),
+                int(xp_data["total_xp"]),
+            )
+
+    def _on_play_player_list_item(self, packet_id: int, payload: bytes) -> None:
+        try:
+            entry = parse_player_list_item(payload)
+        except (ValueError, struct.error, IndexError) as error:
+            self._record_malformed_packet(packet_id, payload, error)
+        else:
+            self._handle_player_list_item(
+                str(entry["name"]),
+                bool(entry["online"]),
+                int(entry["ping"]),
+            )
+
+    def _maybe_extract_seed(self, plain_text: str) -> None:
+        match = self._SEED_RECEIPT_RE.match(plain_text.strip())
+        if match is None:
+            return
+        try:
+            seed_int = int(match.group(1), 10)
+        except ValueError:
+            return
+        if not _INT64_MIN <= seed_int <= _INT64_MAX:
+            return
+        normalized = str(seed_int)
+        if self.known_seed != normalized:
+            self.known_seed = normalized
+            self._emit_telemetry(force=True)
+            self.emit_event("status", self.get_status())
+
+    def _on_play_chat(self, payload: bytes) -> None:
+        raw_json = parse_chat(payload)
+        plain = extract_chat_text(raw_json, strip_colors=True)
+        formatted = extract_chat_text(raw_json, strip_colors=False)
+        self._maybe_extract_seed(plain)
+        self._log(plain, raw=formatted)
+        self.emit_event("chat", {"text": plain, "raw": formatted})
+
+    async def _on_play_player_pos_look(self, stream: PacketStream, payload: bytes) -> None:
+        pos = parse_player_pos_look(payload)
+        x, y, z = float(pos["x"]), float(pos["y"]), float(pos["z"])
+        self.position = (x, y, z)
+        self._raw_eye_y = y
+        self.yaw = float(pos["yaw"])
+        self.pitch = float(pos["pitch"])
+        self._on_ground = bool(pos["on_ground"])
+        await stream.write_packet(
+            PLAY_C2S_PLAYER_POS_LOOK,
+            build_player_pos_look(x, y - 1.62, y, z, self.yaw, self.pitch, self._on_ground),
+        )
+        self._pos_synced = True
+
+    async def _on_play_held_item_change(self, payload: bytes) -> None:
+        self.inventory.on_held_item_change(parse_held_item_change(payload))
+        had_container_dirty = self._container_dirty and self.container_open
+        await self._cancel_ui_coalescer_async()
+        self._emit_inventory()
+        if had_container_dirty:
+            self._emit_container()
+
+    async def _on_play_open_window(self, packet_id: int, payload: bytes) -> None:
+        try:
+            window = parse_open_window(payload)
+        except (ValueError, struct.error, IndexError) as error:
+            self._record_malformed_packet(packet_id, payload, error)
+            return
+        wid = int(window["window_id"])
+        wtype = int(window["window_type"])
+        title = str(window["title"])
+        slot_count = int(window["slot_count"])
+        info = (wid, title, slot_count)
+        await self._cancel_ui_coalescer_async()
+        self.inventory.on_open_window(wid, title, slot_count, window_type=wtype)
+        if (
+            self._container_opening
+            and self._container_open_waiter is not None
+            and not self._container_open_waiter.done()
+        ):
+            self._container_window_id = wid
+            self._container_window_type = wtype
+            self._container_open = True
+            self._container_open_waiter.set_result(wid)
+        elif self._container_open and self._container_window_id != wid:
+            self._reset_container_session(emit=True)
+        for hook in list(self._on_window_open_hooks):
+            with suppress(Exception):
+                res = hook(*info)
+                if isawaitable(res):
+                    await res
+        self._emit_inventory()
+
+    async def _on_play_close_window(self, payload: bytes) -> None:
+        closed_wid = parse_close_window(payload)
+        await self._cancel_ui_coalescer_async()
+        self.inventory.on_close_window(closed_wid)
+        if self._container_window_id is not None and closed_wid == self._container_window_id:
+            self._reset_container_session(emit=True)
+        for hook in list(self._on_window_close_hooks):
+            with suppress(Exception):
+                res = hook(closed_wid)
+                if isawaitable(res):
+                    await res
+        self._emit_inventory()
+
+    async def _on_play_set_slot(self, packet_id: int, payload: bytes) -> None:
+        try:
+            slot_data = parse_set_slot(payload, item_format=self.item_format)
+        except (ValueError, struct.error, IndexError) as error:
+            self._record_malformed_packet(packet_id, payload, error)
+            return
+        self.inventory.on_set_slot(**slot_data)
+        include_container = self.container_open and (
+            slot_data["window_id"] == self._container_window_id
+            or (slot_data["window_id"] == -1 and slot_data["slot"] == -1)
+        )
+        self._coalesce_ui_emit(include_container=include_container)
+        if slot_data["window_id"] > 0:
+            for hook in list(self._on_window_slots_hooks):
+                with suppress(Exception):
+                    res = hook(slot_data["window_id"])
+                    if isawaitable(res):
+                        await res
+
+    async def _on_play_window_items(self, packet_id: int, payload: bytes) -> None:
+        try:
+            window_id, items, parse_error = parse_window_items_tolerant(
+                payload, item_format=self.item_format
+            )
+        except (ValueError, struct.error, IndexError) as error:
+            self._record_malformed_packet(packet_id, payload, error)
+            return
+        self.inventory.on_window_items(window_id, items)
+        had_container_dirty = self._container_dirty and self.container_open
+        await self._cancel_ui_coalescer_async()
+        self._emit_inventory()
+        if self._container_open and window_id == self._container_window_id:
+            if self._container_items_waiter is not None and not self._container_items_waiter.done():
+                self._container_items_waiter.set_result(True)
+            self._emit_container()
+        elif had_container_dirty:
+            self._emit_container()
+        if window_id > 0:
+            for hook in list(self._on_window_slots_hooks):
+                with suppress(Exception):
+                    res = hook(window_id)
+                    if isawaitable(res):
+                        await res
+        if parse_error is not None:
+            self._record_malformed_packet(packet_id, payload, parse_error)
+
+    async def _on_play_custom_payload(
+        self,
+        packet_id: int,
+        payload: bytes,
+        fml_state: str,
+        rx_entry: dict[str, Any] | None = None,
+    ) -> str:
+        try:
+            channel, data = decode_s3f_custom_payload(payload)
+        except (ValueError, struct.error, IndexError) as error:
+            self._record_malformed_packet(packet_id, payload, error)
+            return fml_state
+        discriminator = data[0] if data else None
+        self.packet_tap.annotate_channel(rx_entry, channel, discriminator)
+        if channel == "FML|HS":
+            return await self._handle_fml_handshake(data, fml_state)
+        await self._dispatch_channel(channel, data)
+        return fml_state
+
+    def _on_play_disconnect(self, payload: bytes) -> None:
+        if not self.ignore_kick:
+            self._kicked_no_relog = True
+        raw_json = parse_disconnect(payload)
+        reason = extract_chat_text(raw_json, strip_colors=True)
+        formatted_reason = extract_chat_text(raw_json, strip_colors=False)
+        self._handle_disconnect_reason(reason)
+        self.emit_event("disconnect_reason", {"reason": reason, "kicked": True})
+        self._log(f"Disconnected: {reason}", raw=f"\u00a7cDisconnected: \u00a7r{formatted_reason}")
 
     def _record_malformed_packet(self, packet_id: int, payload: bytes, error: Exception) -> None:
         now = time.monotonic()
@@ -1669,7 +2417,9 @@ class GtnhClient:
 
     def _reset_fml_state(self) -> None:
         self._pos_synced = False
+        self._raw_eye_y = None
         self._fml_override_dimension = None
+        self._announced_channels.clear()
         self.server_mods.clear()
         if self._shared_data is None or len(self._shared_data._owners) <= 1:
             self.inventory.item_registry.clear()
@@ -1689,7 +2439,9 @@ class GtnhClient:
             self._log(
                 f"FML handshake started (dim {self.dimension}, sending {len(self._handshake_mods)} mods)..."
             )
-            await self.send_custom_payload("REGISTER", build_fml_register_payload(self._extra_channels))
+            channels_to_register = list(self._extra_channels)
+            self._announced_channels.update(channels_to_register)
+            await self.send_custom_payload("REGISTER", build_fml_register_payload(channels_to_register))
             await self.send_custom_payload("FML|HS", build_fml_client_hello(2))
             await self.send_custom_payload("FML|HS", build_fml_mod_list(self._handshake_mods))
             return "WAITINGSERVERDATA"
@@ -1721,9 +2473,37 @@ class GtnhClient:
         return state
 
     def register_channel_handler(self, channel: str, handler: Callable[[bytes], Any]) -> None:
+        if not isinstance(channel, str) or not 1 <= len(channel) <= 20:
+            raise ValueError("Plugin channel name must be 1 to 20 characters")
         handlers = self._channel_handlers.setdefault(channel, [])
         if handler not in handlers:
             handlers.append(handler)
+        if channel not in ("REGISTER", "UNREGISTER") and channel not in self._extra_channels:
+            self._extra_channels.append(channel)
+        if (
+            channel not in ("REGISTER", "UNREGISTER")
+            and self._in_play
+            and self._stream is not None
+            and (self.in_game_status == "online" or bool(self._announced_channels))
+            and channel not in self._announced_channels
+        ):
+            self._announced_channels.add(channel)
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError:
+                self._announced_channels.discard(channel)
+            else:
+                task = loop.create_task(self._send_incremental_register(channel))
+                task.add_done_callback(self._subscriber_done)
+
+    async def _send_incremental_register(self, channel: str) -> None:
+        if not self._in_play or self._stream is None:
+            self._announced_channels.discard(channel)
+            return
+        try:
+            await self.send_custom_payload("REGISTER", build_fml_register_payload([channel]))
+        except (OSError, RuntimeError, ValueError):
+            self._announced_channels.discard(channel)
 
     def unregister_channel_handler(self, channel: str, handler: Callable[[bytes], Any]) -> None:
         handlers = self._channel_handlers.get(channel)
@@ -1731,6 +2511,10 @@ class GtnhClient:
             handlers.remove(handler)
             if not handlers:
                 del self._channel_handlers[channel]
+                if channel not in self._default_channels:
+                    if channel in self._extra_channels:
+                        self._extra_channels.remove(channel)
+                    self._announced_channels.discard(channel)
 
     async def _dispatch_channel(self, channel: str, data: bytes) -> None:
         for handler in list(self._channel_handlers.get(channel, ())):
@@ -1790,7 +2574,11 @@ class GtnhClient:
         stream = self._stream
         if stream is None or not self._in_play:
             raise RuntimeError("Client is not connected in play state")
+        has_stream_tap = getattr(stream, "_on_write_tap", None) == self._record_c2s_packet
         await stream.write_packet(packet_id, payload)
+        if not has_stream_tap:
+            _, body_len = _encode_packet_frame(packet_id, payload)
+            self._record_c2s_packet(packet_id, body_len, payload)
 
     async def send_custom_payload(self, channel: str, data: bytes) -> None:
         await self.send_packet(PLAY_C2S_CUSTOM_PAYLOAD, encode_c17_custom_payload(channel, data))
