@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 
-FROM python:3.12-slim AS builder
+FROM python:3.13-slim AS builder
 
 WORKDIR /src
 
@@ -19,7 +19,7 @@ COPY mcc_web ./mcc_web
 RUN /opt/venv/bin/pip install --no-deps .
 
 
-FROM python:3.12-slim AS runtime
+FROM python:3.13-slim AS runtime
 
 LABEL org.opencontainers.image.title="Mcc-Web" \
       org.opencontainers.image.description="Pure-Python lightweight headless client & Web console for Minecraft 1.7.10 Forge / GTNH" \
