@@ -1,5 +1,6 @@
 import os
 import re
+import json
 import hmac
 import secrets
 import asyncio
@@ -251,7 +252,7 @@ class _WebSocketSession:
         self.token_hash = _token_digest(self.token)
         self._transport = request.transport
         self._config = config
-        self._queue: asyncio.Queue[Optional[dict]] = asyncio.Queue(_WS_QUEUE_SIZE)
+        self._queue: asyncio.Queue[Optional[dict[str, Any] | str]] = asyncio.Queue(_WS_QUEUE_SIZE)
         self.close_reason: Optional[tuple[int, bytes]] = None
         self.writer = asyncio.create_task(self._write())
 
@@ -260,6 +261,14 @@ class _WebSocketSession:
             return
         try:
             self._queue.put_nowait(payload)
+        except asyncio.QueueFull:
+            self.close(1013, b"WebSocket consumer is too slow")
+
+    def enqueue_raw(self, frame: str) -> None:
+        if self.close_reason is not None or self.ws.closed:
+            return
+        try:
+            self._queue.put_nowait(frame)
         except asyncio.QueueFull:
             self.close(1013, b"WebSocket consumer is too slow")
 
@@ -279,7 +288,10 @@ class _WebSocketSession:
                 if not self._config.validate_token(self.token):
                     self.close(4401, b"Session expired or revoked")
                     break
-                await asyncio.wait_for(self.ws.send_json(payload), _WS_SEND_TIMEOUT)
+                if isinstance(payload, str):
+                    await asyncio.wait_for(self.ws.send_str(payload), _WS_SEND_TIMEOUT)
+                else:
+                    await asyncio.wait_for(self.ws.send_json(payload), _WS_SEND_TIMEOUT)
         except asyncio.TimeoutError:
             self.close(1013, b"WebSocket consumer is too slow")
         except (OSError, RuntimeError, ValueError, TypeError):
@@ -571,10 +583,40 @@ def create_app(
         if getattr(pm, "vending", None) is not None:
             yield {"type": "vending", "instance": inst_id, "data": pm.vending._summary()}
 
-    def _enqueue_initial_state(session: _WebSocketSession, inst_id: str, pm: Any) -> None:
+    def _parse_since_seq(raw: Any) -> int:
+        if raw is None or isinstance(raw, bool):
+            return 0
+        if isinstance(raw, int):
+            return raw if raw > 0 else 0
+        if isinstance(raw, str):
+            stripped = raw.strip()
+            if re.fullmatch(r"\+?[0-9]+", stripped):
+                value = int(stripped)
+                return value if value > 0 else 0
+        return 0
+
+    def _enqueue_initial_state(
+        session: _WebSocketSession, inst_id: str, pm: Any, *, since_seq: int = 0
+    ) -> None:
         session.enqueue({"type": "status", "instance": inst_id, "data": pm.get_status()})
-        for item in pm.ring_buffer.get_all():
-            session.enqueue({"type": "log", "instance": inst_id, "data": item})
+        if since_seq > 0 and hasattr(pm.ring_buffer, "get_since"):
+            entries, truncated = pm.ring_buffer.get_since(since_seq)
+            latest_seq = getattr(
+                pm.ring_buffer,
+                "latest_seq",
+                entries[-1].get("seq", 0) if entries else 0,
+            )
+            session.enqueue({
+                "type": "log_sync",
+                "instance": inst_id,
+                "latest_seq": int(latest_seq),
+                "truncated": bool(truncated),
+            })
+            for item in entries:
+                session.enqueue({"type": "log", "instance": inst_id, "data": item})
+        else:
+            for item in pm.ring_buffer.get_all():
+                session.enqueue({"type": "log", "instance": inst_id, "data": item})
         if hasattr(pm, "afk"):
             session.enqueue({"type": "afk", "instance": inst_id, "data": pm.afk.get_status()})
         if callable(getattr(pm, "telemetry_snapshot", None)) and (
@@ -587,10 +629,27 @@ def create_app(
         if getattr(pm, "pending_auth", None):
             session.enqueue({"type": "auth_prompt", "instance": inst_id, "data": pm.pending_auth})
 
+    def _broadcast_all_sessions(payload: Dict[str, Any]) -> None:
+        targets = [
+            session for session in ws_clients.values()
+            if session.close_reason is None and not session.ws.closed
+        ]
+        if not targets:
+            return
+        frame = json.dumps(payload, ensure_ascii=False)
+        for session in targets:
+            session.enqueue_raw(frame)
+
     def _broadcast_instance_event(inst_id: str, payload: Dict[str, Any]):
-        for session in ws_clients.values():
-            if session.instance == inst_id:
-                session.enqueue(payload)
+        targets = [
+            session for session in ws_clients.values()
+            if session.instance == inst_id and session.close_reason is None and not session.ws.closed
+        ]
+        if not targets:
+            return
+        frame = json.dumps(payload, ensure_ascii=False)
+        for session in targets:
+            session.enqueue_raw(frame)
 
     _INTERNAL_NOTIFY_EVENTS = frozenset({
         "chat",
@@ -622,8 +681,7 @@ def create_app(
                 data = dict(item)
                 data.setdefault("instance", inst_id)
                 if ev_type == "auth_prompt":
-                    for session in ws_clients.values():
-                        session.enqueue(data)
+                    _broadcast_all_sessions(data)
                 else:
                     _broadcast_instance_event(inst_id, data)
             else:
@@ -2083,7 +2141,8 @@ def create_app(
             return True
 
         try:
-            _enqueue_initial_state(session, inst_id, pm)
+            initial_since = _parse_since_seq(request.query.get("since_seq"))
+            _enqueue_initial_state(session, inst_id, pm, since_seq=initial_since)
             async for msg in ws:
                 if not still_authenticated() or msg.type == web.WSMsgType.ERROR:
                     break
@@ -2105,7 +2164,8 @@ def create_app(
                         unknown_instance(target)
                         continue
                     session.instance = target
-                    _enqueue_initial_state(session, target, pm)
+                    switch_since = _parse_since_seq(data.get("since_seq"))
+                    _enqueue_initial_state(session, target, pm, since_seq=switch_since)
                 elif action in ("get_status", "send"):
                     pm = instance_mgr.get_instance(current) if isinstance(current, str) else None
                     if pm is None:

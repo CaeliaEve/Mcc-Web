@@ -343,11 +343,13 @@ class QuestManager:
     async def _send(self, handler_id: str, payload: NbtCompound) -> None:
         logical_tag = NbtCompound(payload)
         logical_tag["ID"] = NbtString(handler_id)
-        for chunk in PacketAssembly.split_packet(logical_tag):
-            writer = BufferWriter()
-            writer.write_ubyte(0)
-            write_nbt_to_buffer(writer, chunk)
-            await self.client.send_custom_payload(_CHANNEL, writer.getvalue())
+        chunks = PacketAssembly.split_packet(logical_tag)
+        async with self.client.channel_send_lock(_CHANNEL):
+            for chunk in chunks:
+                writer = BufferWriter()
+                writer.write_ubyte(0)
+                write_nbt_to_buffer(writer, chunk)
+                await self.client.send_custom_payload(_CHANNEL, writer.getvalue())
 
     async def _on_channel(self, data: bytes) -> None:
         if not self.enabled or not data or data[0] != 0:

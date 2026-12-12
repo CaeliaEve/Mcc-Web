@@ -118,9 +118,51 @@ _DISCONNECT_HOOK_TIMEOUT = 1.0
 _MAX_ONLINE_PLAYERS = 256
 _TPS_WINDOW_SIZE = 15
 _TELEMETRY_EMIT_INTERVAL = 1.0
+_UI_COALESCE_DELAY = 0.03
+
+HANDLED_PLAY_PACKET_IDS: frozenset[int] = frozenset({
+    PLAY_S2C_KEEP_ALIVE,
+    PLAY_S2C_JOIN_GAME,
+    PLAY_S2C_CHAT,
+    PLAY_S2C_TIME_UPDATE,
+    PLAY_S2C_UPDATE_HEALTH,
+    PLAY_S2C_RESPAWN,
+    PLAY_S2C_PLAYER_POS_LOOK,
+    PLAY_S2C_HELD_ITEM_CHANGE,
+    PLAY_S2C_SET_EXPERIENCE,
+    PLAY_S2C_OPEN_WINDOW,
+    PLAY_S2C_CLOSE_WINDOW,
+    PLAY_S2C_SET_SLOT,
+    PLAY_S2C_WINDOW_ITEMS,
+    PLAY_S2C_CONFIRM_TRANSACTION,
+    PLAY_S2C_PLAYER_LIST_ITEM,
+    PLAY_S2C_CUSTOM_PAYLOAD,
+    PLAY_S2C_DISCONNECT,
+})
+
+
+def _configure_socket(writer: asyncio.StreamWriter | Any) -> None:
+    if writer is None or not hasattr(writer, "get_extra_info"):
+        return
+    sock = writer.get_extra_info("socket")
+    if sock is None:
+        return
+    with suppress(OSError, AttributeError):
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    with suppress(OSError, AttributeError):
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    with suppress(OSError, AttributeError):
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, 30)
+    with suppress(OSError, AttributeError):
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 10)
+    with suppress(OSError, AttributeError):
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT, 3)
 
 
 class GtnhClient:
+    HANDLED_PLAY_PACKET_IDS = HANDLED_PLAY_PACKET_IDS
+    _configure_socket = staticmethod(_configure_socket)
+
     def __init__(
         self,
         *,
@@ -182,6 +224,7 @@ class GtnhClient:
         self.player_uuid: str = ""
         self.server_mods: dict[str, str] = {}
         self._channel_handlers: dict[str, list[Callable[[bytes], Any]]] = {}
+        self._channel_send_locks: dict[str, asyncio.Lock] = {}
         self._on_online_hooks: list[Callable[[], None]] = []
         self._on_disconnect_hooks: list[Callable[[], Any]] = []
         self._on_before_stop_hooks: list[Callable[[], Awaitable[None]]] = []
@@ -221,6 +264,12 @@ class GtnhClient:
         self._last_telemetry_emit: float = 0.0
         self._telemetry_emit_interval: float = _TELEMETRY_EMIT_INTERVAL
         self._low_health_disconnect_requested: bool = False
+        self._ui_coalesce_delay: float = _UI_COALESCE_DELAY
+        self._last_inventory_emit_ts: float | None = None
+        self._last_container_emit_ts: float | None = None
+        self._inventory_dirty: bool = False
+        self._container_dirty: bool = False
+        self._ui_coalesce_task: asyncio.Task[None] | None = None
 
         self.server_host = server_host
         self.server_port = server_port
@@ -515,8 +564,12 @@ class GtnhClient:
             coords=self._container_coords,
         )
 
-    def _emit_container(self) -> None:
-        self.emit_event("container", self.container_snapshot())
+    def _emit_container(self, snapshot: dict[str, Any] | None = None) -> None:
+        self._last_container_emit_ts = time.monotonic()
+        self._container_dirty = False
+        if not self._inventory_dirty:
+            self._cancel_ui_coalesce_task()
+        self.emit_event("container", snapshot if snapshot is not None else self.container_snapshot())
 
     def _reset_container_session(self, *, emit: bool = False) -> None:
         was_open = self._container_open or self._container_window_id is not None
@@ -525,6 +578,9 @@ class GtnhClient:
         self._container_window_id = None
         self._container_window_type = None
         self._container_coords = None
+        self._container_dirty = False
+        if not self._inventory_dirty:
+            self._cancel_ui_coalesce_task()
         open_waiter, self._container_open_waiter = self._container_open_waiter, None
         items_waiter, self._container_items_waiter = self._container_items_waiter, None
         if open_waiter is not None and not open_waiter.done():
@@ -624,7 +680,7 @@ class GtnhClient:
                     }
                 snapshot = self.container_snapshot()
                 if not items_arrived:
-                    self.emit_event("container", snapshot)
+                    self._emit_container(snapshot)
                 return {"ok": True, **snapshot}
             except (OSError, RuntimeError, ValueError) as error:
                 self._reset_container_session(emit=False)
@@ -687,7 +743,7 @@ class GtnhClient:
                 timeout=timeout,
             )
             snapshot = self.container_snapshot()
-            self.emit_event("container", snapshot)
+            self._emit_container(snapshot)
             return {**result, "container": snapshot}
 
     async def close_container(self) -> dict[str, Any]:
@@ -706,7 +762,7 @@ class GtnhClient:
                 self.inventory.on_close_window(wid)
         snapshot = self.container_snapshot()
         if emit and was_open:
-            self.emit_event("container", snapshot)
+            self._emit_container(snapshot)
         return {"ok": True, **snapshot}
 
     def acquire_shared_data(self) -> SharedServerData | None:
@@ -923,6 +979,7 @@ class GtnhClient:
                     afk_budget = min(_AFK_STOP_TIMEOUT, max(0.2, deadline - loop.time()))
                     with suppress(asyncio.TimeoutError, Exception):
                         await asyncio.wait_for(self.afk.stop_tasks(), timeout=afk_budget)
+                    await self._cancel_ui_coalescer_async(reset_timestamps=True)
                     if task is not asyncio.current_task():
                         self._runner_task = None
                     self._clear_auth_prompt()
@@ -974,6 +1031,7 @@ class GtnhClient:
         self.in_game_status = "offline"
         self.start_time = None
         self.item_format = ItemWireFormat()
+        await self._cancel_ui_coalescer_async(reset_timestamps=True)
         self._reset_container_session(emit=True)
         self._reset_telemetry(emit=True)
         self.inventory.reset()
@@ -1141,6 +1199,7 @@ class GtnhClient:
             asyncio.open_connection(self.server_host, self.server_port),
             timeout=ping_timeout,
         )
+        _configure_socket(writer)
         ping_stream = PacketStream(reader, writer, max_packet_size=LOGIN_MAX_PACKET_SIZE)
         try:
             await ping_stream.write_packet(
@@ -1236,10 +1295,7 @@ class GtnhClient:
             asyncio.open_connection(self.server_host, self.server_port),
             timeout=self.connect_timeout,
         )
-        sock = writer.get_extra_info("socket")
-        if sock is not None:
-            with suppress(OSError):
-                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        _configure_socket(writer)
         self._log(f"Connected to {self.target_server}, logging in as {auth.username}...")
         stream = self._stream = PacketStream(reader, writer, max_packet_size=LOGIN_MAX_PACKET_SIZE)
         self._in_play = False
@@ -1337,11 +1393,16 @@ class GtnhClient:
             await self._play_loop_body(stream, fml_state)
         finally:
             self._pos_synced = False
+            await self._cancel_ui_coalescer_async()
             tick_task.cancel()
             with suppress(asyncio.CancelledError):
                 await tick_task
 
+    def _handled_play_packet_ids(self) -> frozenset[int]:
+        return self.HANDLED_PLAY_PACKET_IDS
+
     async def _play_loop_body(self, stream: PacketStream, fml_state: str) -> None:
+        handled_ids = self._handled_play_packet_ids()
         while self._stream is stream:
             online = self.in_game_status == "online"
             timeout = self.read_timeout if online else self.handshake_timeout
@@ -1366,6 +1427,7 @@ class GtnhClient:
                 packet_id, payload = await stream.read_packet(
                     idle_timeout=idle_timeout,
                     on_progress=None if online else _on_handshake_progress,
+                    keep_packet_ids=handled_ids,
                 )
             except asyncio.TimeoutError:
                 if online:
@@ -1464,7 +1526,11 @@ class GtnhClient:
                 self._pos_synced = True
             elif packet_id == PLAY_S2C_HELD_ITEM_CHANGE:
                 self.inventory.on_held_item_change(parse_held_item_change(payload))
+                had_container_dirty = self._container_dirty and self.container_open
+                await self._cancel_ui_coalescer_async()
                 self._emit_inventory()
+                if had_container_dirty:
+                    self._emit_container()
             elif packet_id == PLAY_S2C_OPEN_WINDOW:
                 try:
                     window = parse_open_window(payload)
@@ -1476,6 +1542,7 @@ class GtnhClient:
                     title = str(window["title"])
                     slot_count = int(window["slot_count"])
                     info = (wid, title, slot_count)
+                    await self._cancel_ui_coalescer_async()
                     self.inventory.on_open_window(wid, title, slot_count, window_type=wtype)
                     if (
                         self._container_opening
@@ -1496,6 +1563,7 @@ class GtnhClient:
                     self._emit_inventory()
             elif packet_id == PLAY_S2C_CLOSE_WINDOW:
                 closed_wid = parse_close_window(payload)
+                await self._cancel_ui_coalescer_async()
                 self.inventory.on_close_window(closed_wid)
                 if self._container_window_id is not None and closed_wid == self._container_window_id:
                     self._reset_container_session(emit=True)
@@ -1512,12 +1580,11 @@ class GtnhClient:
                     self._record_malformed_packet(packet_id, payload, error)
                 else:
                     self.inventory.on_set_slot(**slot_data)
-                    self._emit_inventory()
-                    if self.container_open and (
+                    include_container = self.container_open and (
                         slot_data["window_id"] == self._container_window_id
                         or (slot_data["window_id"] == -1 and slot_data["slot"] == -1)
-                    ):
-                        self._emit_container()
+                    )
+                    self._coalesce_ui_emit(include_container=include_container)
                     if slot_data["window_id"] > 0:
                         for hook in list(self._on_window_slots_hooks):
                             with suppress(Exception):
@@ -1533,10 +1600,14 @@ class GtnhClient:
                     self._record_malformed_packet(packet_id, payload, error)
                 else:
                     self.inventory.on_window_items(window_id, items)
+                    had_container_dirty = self._container_dirty and self.container_open
+                    await self._cancel_ui_coalescer_async()
                     self._emit_inventory()
                     if self._container_open and window_id == self._container_window_id:
                         if self._container_items_waiter is not None and not self._container_items_waiter.done():
                             self._container_items_waiter.set_result(True)
+                        self._emit_container()
+                    elif had_container_dirty:
                         self._emit_container()
                     if window_id > 0:
                         for hook in list(self._on_window_slots_hooks):
@@ -1724,6 +1795,13 @@ class GtnhClient:
     async def send_custom_payload(self, channel: str, data: bytes) -> None:
         await self.send_packet(PLAY_C2S_CUSTOM_PAYLOAD, encode_c17_custom_payload(channel, data))
 
+    def channel_send_lock(self, channel: str) -> asyncio.Lock:
+        lock = self._channel_send_locks.get(channel)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._channel_send_locks[channel] = lock
+        return lock
+
     async def right_click_block(
         self, x: int, y: int, z: int, direction: int = 1, cx: int = 8, cy: int = 8, cz: int = 8,
     ) -> None:
@@ -1762,7 +1840,102 @@ class GtnhClient:
         self._emit_inventory()
 
     def _emit_inventory(self) -> None:
+        self._last_inventory_emit_ts = time.monotonic()
+        self._inventory_dirty = False
+        if not self._container_dirty:
+            self._cancel_ui_coalesce_task()
         self.emit_event("inventory", self.inventory.snapshot())
+
+    def _cancel_ui_coalesce_task(self, *, reset_timestamps: bool = False) -> asyncio.Task[None] | None:
+        self._inventory_dirty = False
+        self._container_dirty = False
+        if reset_timestamps:
+            self._last_inventory_emit_ts = None
+            self._last_container_emit_ts = None
+        task, self._ui_coalesce_task = self._ui_coalesce_task, None
+        if task is not None and not task.done():
+            task.cancel()
+        return task
+
+    async def _cancel_ui_coalescer_async(self, *, reset_timestamps: bool = False) -> None:
+        task = self._cancel_ui_coalesce_task(reset_timestamps=reset_timestamps)
+        if task is not None and task is not asyncio.current_task():
+            with suppress(asyncio.CancelledError):
+                await task
+
+    def _coalesce_ui_emit(self, *, include_container: bool = False) -> None:
+        now = time.monotonic()
+        delay = self._ui_coalesce_delay
+        if delay <= 0:
+            self._emit_inventory()
+            if include_container:
+                self._emit_container()
+            return
+
+        if self._last_inventory_emit_ts is None or (now - self._last_inventory_emit_ts) >= delay:
+            self._emit_inventory()
+        else:
+            self._inventory_dirty = True
+
+        if include_container:
+            if self._last_container_emit_ts is None or (now - self._last_container_emit_ts) >= delay:
+                self._emit_container()
+            else:
+                self._container_dirty = True
+
+        if self._inventory_dirty or self._container_dirty:
+            self._ensure_ui_coalesce_task()
+
+    def _ensure_ui_coalesce_task(self) -> None:
+        task = self._ui_coalesce_task
+        if task is not None and not task.done():
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            if self._inventory_dirty:
+                self._emit_inventory()
+            if self._container_dirty and self.container_open:
+                self._emit_container()
+            else:
+                self._container_dirty = False
+            return
+        self._ui_coalesce_task = loop.create_task(self._run_ui_coalesce_timer())
+
+    async def _run_ui_coalesce_timer(self) -> None:
+        try:
+            while self._inventory_dirty or self._container_dirty:
+                now = time.monotonic()
+                delay = self._ui_coalesce_delay
+                deadlines: list[float] = []
+                if self._inventory_dirty and self._last_inventory_emit_ts is not None:
+                    deadlines.append(self._last_inventory_emit_ts + delay)
+                if self._container_dirty and self._last_container_emit_ts is not None:
+                    deadlines.append(self._last_container_emit_ts + delay)
+                wait_s = max(0.0, min(deadlines) - now) if deadlines else 0.0
+                if wait_s > 0.0:
+                    await asyncio.sleep(wait_s)
+                now = time.monotonic()
+                if self._inventory_dirty and (
+                    self._last_inventory_emit_ts is None
+                    or (now - self._last_inventory_emit_ts) >= delay - 1e-4
+                ):
+                    self._inventory_dirty = False
+                    self._last_inventory_emit_ts = now
+                    self.emit_event("inventory", self.inventory.snapshot())
+                if self._container_dirty:
+                    if not self.container_open:
+                        self._container_dirty = False
+                    elif (
+                        self._last_container_emit_ts is None
+                        or (now - self._last_container_emit_ts) >= delay - 1e-4
+                    ):
+                        self._container_dirty = False
+                        self._last_container_emit_ts = now
+                        self.emit_event("container", self.container_snapshot())
+        finally:
+            if self._ui_coalesce_task is asyncio.current_task():
+                self._ui_coalesce_task = None
 
     async def click_slot(
         self,

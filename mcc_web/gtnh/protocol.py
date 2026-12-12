@@ -438,19 +438,29 @@ def encode_packet(packet_id: int, payload: bytes = b"") -> bytes:
 
 
 class PacketStream:
+    _READ_CHUNK_SIZE = 65536
+    _SKIP_CHUNK_SIZE = 16384
+    _COMPACT_THRESHOLD = 65536
+
     def __init__(
         self,
         reader: asyncio.StreamReader,
         writer: asyncio.StreamWriter,
         max_packet_size: int = DEFAULT_MAX_PACKET_SIZE,
+        write_timeout: float = 15.0,
     ) -> None:
         if max_packet_size < 1:
             raise ValueError("max_packet_size must be positive")
+        if write_timeout <= 0:
+            raise ValueError("write_timeout must be positive")
         self._reader = reader
         self._writer = writer
         self._max_packet_size = int(max_packet_size)
+        self._write_timeout = float(write_timeout)
         self._cipher: AesCfb8Cipher | None = None
         self._write_lock = asyncio.Lock()
+        self._rx_buf = bytearray()
+        self._rx_pos = 0
 
     @property
     def max_packet_size(self) -> int:
@@ -466,22 +476,84 @@ class PacketStream:
         self._max_packet_size = int(max_packet_size)
 
     def enable_encryption(self, shared_secret: bytes) -> None:
-        self._cipher = AesCfb8Cipher(shared_secret)
+        cipher = AesCfb8Cipher(shared_secret)
+        remaining = len(self._rx_buf) - self._rx_pos
+        if remaining > 0:
+            unread = bytes(memoryview(self._rx_buf)[self._rx_pos:])
+            self._rx_buf[:] = cipher.decrypt(unread)
+            self._rx_pos = 0
+        elif self._rx_buf or self._rx_pos:
+            self._rx_buf.clear()
+            self._rx_pos = 0
+        self._cipher = cipher
 
-    async def _read_exactly(self, length: int, *, idle_timeout: float | None = None) -> bytes:
-        if idle_timeout is None or idle_timeout <= 0:
-            data = await self._reader.readexactly(length)
-            return self._cipher.decrypt(data) if self._cipher is not None else data
-        buf = bytearray()
-        while len(buf) < length:
-            chunk = await asyncio.wait_for(
-                self._reader.read(min(16384, length - len(buf))),
-                timeout=idle_timeout,
+    def _compact_rx_buf(self) -> None:
+        if self._rx_pos >= len(self._rx_buf):
+            if self._rx_buf:
+                self._rx_buf.clear()
+            self._rx_pos = 0
+        elif self._rx_pos >= self._COMPACT_THRESHOLD:
+            del self._rx_buf[:self._rx_pos]
+            self._rx_pos = 0
+
+    async def _read_chunk(self, max_bytes: int, *, idle_timeout: float | None = None) -> bytes:
+        coro = self._reader.read(max_bytes)
+        if idle_timeout is not None and idle_timeout > 0:
+            return await asyncio.wait_for(coro, timeout=idle_timeout)
+        return await coro
+
+    async def _fill_rx_buf(
+        self, max_bytes: int = _READ_CHUNK_SIZE, *, idle_timeout: float | None = None
+    ) -> int:
+        self._compact_rx_buf()
+        chunk = await self._read_chunk(max_bytes, idle_timeout=idle_timeout)
+        if not chunk:
+            return 0
+        self._rx_buf.extend(self._cipher.decrypt(chunk) if self._cipher is not None else chunk)
+        return len(chunk)
+
+    async def _read_varint_from_rx(
+        self, *, idle_timeout: float | None = None, max_packet_bytes: int | None = None
+    ) -> tuple[int, int]:
+        limit_bytes = 5 if max_packet_bytes is None else min(5, max_packet_bytes)
+        value = 0
+        for index in range(limit_bytes):
+            if self._rx_pos >= len(self._rx_buf):
+                if await self._fill_rx_buf(idle_timeout=idle_timeout) == 0:
+                    raise asyncio.IncompleteReadError(b"", 1)
+            byte = self._rx_buf[self._rx_pos]
+            self._rx_pos += 1
+            if index == 4 and byte > 0x0F:
+                raise ValueError("VarInt exceeds 32 bits")
+            value |= (byte & 0x7F) << (index * 7)
+            if not byte & 0x80:
+                signed = value - (1 << 32) if value & (1 << 31) else value
+                return signed, index + 1
+        if max_packet_bytes is not None and max_packet_bytes < 5:
+            raise ValueError("Truncated packet data")
+        raise ValueError("VarInt exceeds byte limit")
+
+    async def _skip_bytes(self, count: int, *, idle_timeout: float | None = None) -> None:
+        if count <= 0:
+            self._compact_rx_buf()
+            return
+        avail = len(self._rx_buf) - self._rx_pos
+        if avail >= count:
+            self._rx_pos += count
+            self._compact_rx_buf()
+            return
+        remaining = count - avail
+        self._rx_buf.clear()
+        self._rx_pos = 0
+        while remaining > 0:
+            chunk = await self._read_chunk(
+                min(self._SKIP_CHUNK_SIZE, remaining), idle_timeout=idle_timeout
             )
             if not chunk:
-                raise asyncio.IncompleteReadError(bytes(buf), length)
-            buf.extend(self._cipher.decrypt(chunk) if self._cipher is not None else chunk)
-        return bytes(buf)
+                raise asyncio.IncompleteReadError(b"", remaining)
+            if self._cipher is not None:
+                self._cipher.decrypt(chunk)
+            remaining -= len(chunk)
 
     async def read_packet(
         self,
@@ -489,36 +561,57 @@ class PacketStream:
         idle_timeout: float | None = None,
         on_progress: Callable[[int, int], None] | None = None,
         max_packet_size: int | None = None,
+        keep_packet_ids: frozenset[int] | set[int] | None = None,
+        on_packet_meta: Callable[[int, int, bool], None] | None = None,
     ) -> tuple[int, bytes]:
         limit = self._max_packet_size if max_packet_size is None else int(max_packet_size)
         if limit < 1:
             raise ValueError("max_packet_size must be positive")
-        prefix = bytearray()
-        for _ in range(5):
-            byte = (await self._read_exactly(1, idle_timeout=idle_timeout))[0]
-            prefix.append(byte)
-            if not byte & 0x80:
-                break
-        length = BufferReader(prefix).read_varint()
+        length, _ = await self._read_varint_from_rx(idle_timeout=idle_timeout)
         if not 1 <= length <= limit:
             raise ValueError(f"Invalid packet length: {length} (max {limit})")
-        if on_progress is not None and length >= 32768:
-            buf = bytearray()
-            while len(buf) < length:
-                coro = self._reader.read(min(16384, length - len(buf)))
-                chunk = (
-                    await asyncio.wait_for(coro, timeout=idle_timeout)
-                    if idle_timeout is not None and idle_timeout > 0
-                    else await coro
-                )
-                if not chunk:
-                    raise asyncio.IncompleteReadError(bytes(buf), length)
-                buf.extend(self._cipher.decrypt(chunk) if self._cipher is not None else chunk)
-                on_progress(len(buf), length)
-            body = BufferReader(buf)
+        packet_id, pid_len = await self._read_varint_from_rx(
+            idle_timeout=idle_timeout, max_packet_bytes=length
+        )
+        body_remaining = length - pid_len
+        if keep_packet_ids is not None and packet_id not in keep_packet_ids:
+            await self._skip_bytes(body_remaining, idle_timeout=idle_timeout)
+            if on_packet_meta is not None:
+                on_packet_meta(packet_id, length, True)
+            return packet_id, b""
+
+        report_progress = on_progress is not None and length >= 32768
+        avail = len(self._rx_buf) - self._rx_pos
+        if avail >= body_remaining:
+            if report_progress:
+                assert on_progress is not None
+                on_progress(length, length)
         else:
-            body = BufferReader(await self._read_exactly(length, idle_timeout=idle_timeout))
-        return body.read_varint(), body.read_rest()
+            if report_progress and avail > 0:
+                assert on_progress is not None
+                on_progress(pid_len + avail, length)
+            while len(self._rx_buf) - self._rx_pos < body_remaining:
+                need = body_remaining - (len(self._rx_buf) - self._rx_pos)
+                read_size = min(self._SKIP_CHUNK_SIZE, need) if report_progress else self._READ_CHUNK_SIZE
+                got = await self._fill_rx_buf(read_size, idle_timeout=idle_timeout)
+                if got == 0:
+                    partial = bytes(memoryview(self._rx_buf)[self._rx_pos:])
+                    raise asyncio.IncompleteReadError(partial, body_remaining)
+                if report_progress:
+                    assert on_progress is not None
+                    got_body = min(body_remaining, len(self._rx_buf) - self._rx_pos)
+                    on_progress(pid_len + got_body, length)
+
+        if body_remaining > 0:
+            end_pos = self._rx_pos + body_remaining
+            payload = bytes(memoryview(self._rx_buf)[self._rx_pos:end_pos])
+            self._rx_pos = end_pos
+        else:
+            payload = b""
+        self._compact_rx_buf()
+        if on_packet_meta is not None:
+            on_packet_meta(packet_id, length, False)
+        return packet_id, payload
 
     async def write_packet(self, packet_id: int, payload: bytes = b"") -> None:
         frame = encode_packet(packet_id, payload)
@@ -526,7 +619,7 @@ class PacketStream:
             if self._cipher is not None:
                 frame = self._cipher.encrypt(frame)
             self._writer.write(frame)
-            await self._writer.drain()
+            await asyncio.wait_for(self._writer.drain(), timeout=self._write_timeout)
 
     async def close(self) -> None:
         self._writer.close()

@@ -591,9 +591,9 @@ class TestWebServer(AioHTTPTestCase):
                     self.assertEqual((await fast.receive_json(timeout=5))["type"], "afk")
                     entered = asyncio.Event()
                     cancelled = asyncio.Event()
-                    send_json = web.WebSocketResponse.send_json
+                    send_str = web.WebSocketResponse.send_str
 
-                    async def stall_slow_socket(ws, payload):
+                    async def stall_slow_socket(ws, payload, compress=None):
                         if ws is slow_session.ws:
                             entered.set()
                             try:
@@ -601,9 +601,9 @@ class TestWebServer(AioHTTPTestCase):
                             finally:
                                 cancelled.set()
                         else:
-                            await send_json(ws, payload)
+                            await send_str(ws, payload, compress=compress)
 
-                    with patch.object(web.WebSocketResponse, "send_json", stall_slow_socket):
+                    with patch.object(web.WebSocketResponse, "send_str", stall_slow_socket):
                         for batch in ((0,), (1, 2, 3, 4), (5, 6)):
                             for position in batch:
                                 self.proc_mgr._broadcast({"type": "test_event", "data": position})

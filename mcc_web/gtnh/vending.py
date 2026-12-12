@@ -651,11 +651,13 @@ class VendingManager:
     async def _send_vm_packet(self, packet_id: str, payload: NbtCompound) -> None:
         root = NbtCompound(payload)
         root["ID"] = NbtString(packet_id)
-        for chunk in PacketAssembly.split_packet(root):
-            writer = BufferWriter()
-            writer.write_ubyte(0)
-            write_nbt_to_buffer(writer, chunk)
-            await self.client.send_custom_payload(VM_NET_CHAN, writer.getvalue())
+        chunks = PacketAssembly.split_packet(root)
+        async with self.client.channel_send_lock(VM_NET_CHAN):
+            for chunk in chunks:
+                writer = BufferWriter()
+                writer.write_ubyte(0)
+                write_nbt_to_buffer(writer, chunk)
+                await self.client.send_custom_payload(VM_NET_CHAN, writer.getvalue())
 
     async def request_bulk_sync(self) -> None:
         await self._send_vm_packet(_BULK_SYNC, NbtCompound())

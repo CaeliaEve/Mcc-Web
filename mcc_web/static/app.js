@@ -12,6 +12,8 @@
   const afkStates = new Map();
   const telemetryStates = new Map();
   const authPrompts = new Map();
+  const lastLogSeqByInstance = new Map();
+  const logEntriesByInstance = new Map();
   const commandHistory = [];
   const pinQueue = [];
   let activeId = null;
@@ -947,6 +949,8 @@
     afkStates.clear();
     telemetryStates.clear();
     authPrompts.clear();
+    lastLogSeqByInstance.clear();
+    logEntriesByInstance.clear();
     commandHistory.length = 0;
     historyIndex = 0;
     historyDraft = '';
@@ -1348,6 +1352,8 @@
     afkStates.delete(id);
     telemetryStates.delete(id);
     authPrompts.delete(id);
+    lastLogSeqByInstance.delete(id);
+    logEntriesByInstance.delete(id);
   }
 
   async function loadInstances(preferredId) {
@@ -1393,6 +1399,8 @@
     if (changed) {
       setPlayersPopover(false);
       clearConsole();
+      const cachedLogs = id != null ? logEntriesByInstance.get(id) : null;
+      if (cachedLogs?.length && socket?.readyState !== WebSocket.OPEN) appendLogs(cachedLogs);
       $('cmd-input').value = '';
       historyIndex = commandHistory.length;
       historyDraft = '';
@@ -1569,6 +1577,34 @@
   function clearConsole() {
     $('console-box').replaceChildren();
     text('console-line-count', '0');
+  }
+
+  function clearActiveConsole() {
+    if (activeId != null) logEntriesByInstance.delete(activeId);
+    clearConsole();
+  }
+
+  function recordInstanceLogs(id, entries) {
+    let prevSeq = lastLogSeqByInstance.get(id) || 0;
+    const accepted = [];
+    let cache = logEntriesByInstance.get(id);
+    if (!cache) {
+      cache = [];
+      logEntriesByInstance.set(id, cache);
+    }
+    for (const entry of entries) {
+      if (entry == null) continue;
+      const seq = asObject(entry) ? Number(entry.seq) : NaN;
+      if (Number.isInteger(seq) && seq > 0) {
+        if (seq <= prevSeq) continue;
+        prevSeq = seq;
+      }
+      accepted.push(entry);
+      cache.push(entry);
+    }
+    if (prevSeq > 0) lastLogSeqByInstance.set(id, prevSeq);
+    if (cache.length > 400) cache.splice(0, cache.length - 400);
+    return accepted;
   }
 
   function appendLogs(entries) {
@@ -1838,8 +1874,13 @@
 
   function sendSwitch(ws) {
     if (activeId == null) return;
+    const cached = logEntriesByInstance.get(activeId);
+    const sinceSeq = cached?.length ? (lastLogSeqByInstance.get(activeId) || 0) : 0;
     clearConsole();
-    ws.send(JSON.stringify({ action: 'switch_instance', target_instance: activeId, instance: activeId }));
+    if (cached?.length) appendLogs(cached);
+    const payload = { action: 'switch_instance', target_instance: activeId, instance: activeId };
+    if (sinceSeq > 0) payload.since_seq = sinceSeq;
+    ws.send(JSON.stringify(payload));
   }
 
   function scheduleReconnect(openedAt) {
@@ -1855,9 +1896,12 @@
   function connectSocket() {
     if (!authenticated || activeId == null || socket || reconnectTimer != null || passwordChange) return;
     const initialId = activeId;
+    const cached = logEntriesByInstance.get(initialId);
+    const sinceSeq = cached?.length ? (lastLogSeqByInstance.get(initialId) || 0) : 0;
     const url = new URL('/ws', window.location.href);
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
     url.searchParams.set('instance', initialId);
+    if (sinceSeq > 0) url.searchParams.set('since_seq', String(sinceSeq));
     const ws = new WebSocket(url);
     socket = ws;
     let openedAt = 0;
@@ -1865,7 +1909,8 @@
       if (socket !== ws) return;
       openedAt = Date.now();
       if (activeId !== initialId) sendSwitch(ws);
-      else clearConsole();
+      else if (!sinceSeq) clearConsole();
+      else if (!$('console-box').childElementCount && cached?.length) appendLogs(cached);
     });
     ws.addEventListener('message', (event) => {
       if (socket !== ws) return;
@@ -1930,10 +1975,29 @@
         receiveStatus(id, asObject(contents?.instance) ? { ...contents, ...contents.instance }
           : asObject(instance) ? { ...instance, ...contents } : contents);
         break;
+      case 'log_sync': {
+        const latestSeq = Number(message.latest_seq ?? contents?.latest_seq);
+        const truncated = Boolean(message.truncated ?? contents?.truncated);
+        const prevSeq = lastLogSeqByInstance.get(id) || 0;
+        if (truncated) {
+          logEntriesByInstance.delete(id);
+          lastLogSeqByInstance.set(id, 0);
+          if (id === activeId) clearConsole();
+        } else if (Number.isInteger(latestSeq) && latestSeq >= 0 && latestSeq < prevSeq) {
+          logEntriesByInstance.delete(id);
+          lastLogSeqByInstance.set(id, 0);
+          if (id === activeId) {
+            clearConsole();
+            if (socket?.readyState === WebSocket.OPEN) sendSwitch(socket);
+          }
+        }
+        break;
+      }
       case 'log':
-        if (id === activeId) {
+        {
           const entries = contents?.entries ?? contents?.logs ?? contents?.entry ?? contents?.log ?? contents;
-          appendLogs(Array.isArray(entries) ? entries : [entries]);
+          const accepted = recordInstanceLogs(id, Array.isArray(entries) ? entries : [entries]);
+          if (id === activeId && accepted.length) appendLogs(accepted);
         }
         break;
       case 'afk':
@@ -3138,7 +3202,7 @@
         : (index + tabs.length + (event.key === 'ArrowRight' ? 1 : -1)) % tabs.length;
       $(`tab-${tabs[next]}`).focus();
     });
-    click(['btn-clear'], clearConsole);
+    click(['btn-clear'], clearActiveConsole);
     click(['btn-autoscroll'], () => {
       autoScroll = !autoScroll;
       text('btn-autoscroll', autoScroll ? t('terminal.autoscroll_on') : t('terminal.autoscroll_off'));
