@@ -1,0 +1,18 @@
+{
+  "name": "MCC-web",
+  "short_name": "MCC-web",
+  "description": "Lightweight headless client and web console for Minecraft 1.7.10 Forge / GTNH",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#11131a",
+  "theme_color": "#11131a",
+  "icons": [
+    {
+      "src": "/static/logo.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a Security Vulnerability
+    url: https://github.com/CaeliaEve/Mcc-Web/security/advisories/new
+    about: Disclose security issues privately via GitHub Security Advisories (never open a public issue for vulnerabilities).

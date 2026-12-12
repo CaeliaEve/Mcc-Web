@@ -1,0 +1,1080 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#11131a">
+  <title>MCC-web · AFK / GTNH Pixel Console</title>
+  <link rel="icon" type="image/svg+xml" href="/static/logo.svg">
+  <link rel="manifest" href="/static/manifest.json">
+  <link rel="stylesheet" href="/static/mc-theme.css">
+  <script defer src="/static/i18n.js"></script>
+  <script defer src="/static/app.js"></script>
+  <script defer src="/static/gtnh_views.js"></script>
+</head>
+<body>
+  <div class="mc-app">
+    <header class="mc-topbar">
+      <button id="btn-mobile-drawer" class="mc-btn mc-btn-sm mc-mobile-menu-btn" type="button" aria-controls="mobile-drawer" aria-haspopup="dialog" data-i18n="nav.menu">Menu</button>
+      <button id="btn-brand-about" class="mc-brand" type="button" title="About MCC-web &amp; GitHub Repository" data-i18n-title="app.brand_title" aria-haspopup="dialog">
+        <img class="mc-pixel-art mc-brand-logo" src="/static/logo.svg" width="24" height="24" alt="">
+        <span>MCC-web</span>
+      </button>
+      <div class="mc-active-instance" aria-label="Active instance status" data-i18n-aria="nav.active_status">
+        <span id="top-status-lamp" class="mc-lamp is-offline" aria-hidden="true"></span>
+        <strong id="top-active-player">—</strong>
+        <span id="top-active-server">—</span>
+        <span id="top-active-dim" class="mc-badge">DIM 0</span>
+        <span id="top-status-badge" class="mc-badge mc-badge-offline" data-i18n="status.offline">Offline</span>
+      </div>
+      <div class="mc-mode-switch" role="group" aria-label="Mode switch" data-i18n-aria="nav.mode_switch">
+        <button id="btn-mode-afk" class="mc-mode-btn" type="button" data-mode="afk" data-i18n="mode.afk">AFK Mode</button>
+        <button id="btn-mode-gtnh" class="mc-mode-btn" type="button" data-mode="gtnh_interactive" data-i18n="mode.gtnh">GTNH Interactive</button>
+      </div>
+      <div class="mc-hud-actions">
+        <button id="btn-lang-toggle" class="mc-btn mc-btn-sm" type="button" data-i18n="lang.switch_label">EN ⇄ 中文</button>
+        <button id="btn-theme-toggle" class="mc-btn mc-btn-sm mc-theme-btn" type="button">Dark ⇄ Classic</button>
+        <button id="btn-toggle-voice" class="mc-btn mc-btn-sm" type="button" data-i18n="voice.off">Voice: Off</button>
+        <button id="btn-relogin" class="mc-btn mc-btn-sm" type="button" data-i18n="top.auth">Auth</button>
+        <button id="btn-change-password" class="mc-btn mc-btn-sm" type="button" aria-haspopup="dialog" data-i18n="top.change_password" disabled>Password</button>
+        <button id="btn-logout" class="mc-btn mc-btn-sm mc-btn-danger" type="button" data-i18n="top.logout">Sign Out</button>
+      </div>
+    </header>
+
+    <div class="mc-workspace">
+      <aside id="desktop-sidebar" class="mc-sidebar" aria-label="Instances" data-i18n-aria="sidebar.instances">
+        <section class="mc-panel" aria-labelledby="roster-title">
+          <header class="mc-panel-header">
+            <h2 id="roster-title" class="mc-panel-title" data-i18n="sidebar.instances">Instances</h2>
+            <span id="roster-online-summary" class="mc-badge">0 Online</span>
+            <button id="btn-add-instance" class="mc-btn mc-btn-primary mc-btn-sm" type="button" data-i18n="sidebar.new">+ New</button>
+          </header>
+          <div id="instance-roster-list" class="mc-roster"></div>
+        </section>
+
+        <section class="mc-panel" aria-labelledby="active-bot-title">
+          <header class="mc-panel-header">
+            <h2 id="active-bot-title" class="mc-panel-title" data-i18n="sidebar.current">Active Instance</h2>
+            <span id="active-bot-lock-badge" class="mc-badge hidden">PIN</span>
+            <span id="status-badge" class="mc-badge mc-badge-offline" data-i18n="status.offline">Offline</span>
+          </header>
+          <div class="mc-subpanel mc-form-grid">
+            <div class="mc-field"><span data-i18n="sidebar.player">Player</span> <strong id="active-bot-player">—</strong></div>
+            <div class="mc-field"><span data-i18n="sidebar.server">Server</span> <strong id="active-bot-server">—</strong></div>
+            <div class="mc-field"><span data-i18n="sidebar.auth">Auth</span> <strong id="active-bot-auth">—</strong></div>
+            <div class="mc-field"><span data-i18n="sidebar.mode">Mode</span> <strong id="active-bot-mode">—</strong></div>
+            <div class="mc-field"><span data-i18n="sidebar.uptime">Uptime</span> <strong id="uptime-value">—</strong></div>
+            <div class="mc-field"><span data-i18n="sidebar.dim">Dimension</span> <strong id="active-bot-dim">DIM 0</strong></div>
+          </div>
+          <div class="mc-stat-strip">
+            <button id="btn-start" class="mc-btn mc-btn-primary" type="button" data-i18n="sidebar.start">Start</button>
+            <button id="btn-stop" class="mc-btn mc-btn-danger" type="button" data-i18n="sidebar.stop">Stop</button>
+          </div>
+        </section>
+
+        <section class="mc-panel" aria-labelledby="sidebar-afk-title">
+          <header class="mc-panel-header">
+            <h2 id="sidebar-afk-title" class="mc-panel-title" data-i18n="sidebar.afk_keeper">AFK Keeper</h2>
+          </header>
+          <div class="mc-stat-strip">
+            <span><span data-i18n="sidebar.relog">Relog</span> <strong id="sidebar-relog-status">—</strong></span>
+            <span><span data-i18n="sidebar.heartbeat">Anti-AFK</span> <strong id="sidebar-afk-status">—</strong></span>
+            <span><span data-i18n="sidebar.block_keeper">Keeper</span> <strong id="sidebar-keeper-status">—</strong></span>
+          </div>
+          <button id="btn-jump-afk" class="mc-btn mc-btn-sm" type="button" data-i18n="sidebar.configure_afk">Configure AFK Keeper</button>
+        </section>
+
+        <footer class="mc-sidebar-about" aria-label="MCC-web">
+          <div class="mc-sidebar-about-meta">
+            <img class="mc-pixel-art" src="/static/logo.svg" width="16" height="16" alt="">
+            <strong>MCC-web</strong>
+            <span class="mc-badge">v0.5.0</span>
+          </div>
+          <div class="mc-sidebar-about-actions">
+            <button id="btn-open-alerts" class="mc-btn mc-btn-sm" type="button" aria-haspopup="dialog" aria-controls="alerts-modal" data-i18n="sidebar.alerts" disabled>Alerts</button>
+            <button id="btn-open-ops" class="mc-btn mc-btn-sm" type="button" aria-haspopup="dialog" aria-controls="ops-modal" data-i18n="sidebar.ops" disabled>Backup &amp; Audit</button>
+            <button id="btn-open-about" class="mc-btn mc-btn-sm" type="button" aria-haspopup="dialog" data-i18n="sidebar.about">About / GitHub</button>
+          </div>
+        </footer>
+      </aside>
+
+      <main class="mc-main mc-panel" aria-label="Workspace">
+        <div id="workspace-tabs" class="mc-tabs" role="tablist" aria-label="Workspace views">
+          <button id="tab-terminal" class="mc-tab is-active" type="button" role="tab" data-tab="terminal" aria-selected="true" aria-controls="view-terminal">
+            <span data-i18n="tab.terminal">Terminal</span> <span id="console-line-count" class="mc-tab-badge">0</span>
+          </button>
+          <button id="tab-afk" class="mc-tab" type="button" role="tab" data-tab="afk" aria-selected="false" aria-controls="view-afk">
+            <span data-i18n="tab.afk">AFK Keeper</span> <span id="tab-badge-afk" class="mc-tab-badge">0</span>
+          </button>
+          <button id="tab-inventory" class="mc-tab" type="button" role="tab" data-tab="inventory" aria-selected="false" aria-controls="view-inventory">
+            <span data-i18n="tab.inventory">Inventory</span> <span id="tab-badge-inv" class="mc-tab-badge">0</span>
+          </button>
+          <button id="tab-quests" class="mc-tab" type="button" role="tab" data-tab="quests" aria-selected="false" aria-controls="view-quests">
+            <span data-i18n="tab.quests">Quests</span> <span id="tab-badge-quests" class="mc-tab-badge">0</span>
+          </button>
+          <button id="tab-quests-2d" class="mc-tab" type="button" role="tab" data-tab="quests-2d" aria-selected="false" aria-controls="view-quests-2d">
+            <span data-i18n="tab.quests_2d">Quests 2D</span> <span id="tab-badge-quests-2d" class="mc-tab-badge">0</span>
+          </button>
+          <button id="tab-vending" class="mc-tab" type="button" role="tab" data-tab="vending" aria-selected="false" aria-controls="view-vending">
+            <span data-i18n="tab.vending">Vending</span> <span id="tab-dot-vending" class="mc-tab-dot hidden" aria-hidden="true"></span>
+          </button>
+          <div class="mc-hud-actions" role="group" aria-label="Terminal controls">
+            <button id="btn-autoscroll" class="mc-btn mc-btn-sm" type="button" data-i18n="terminal.autoscroll_on">Autoscroll: On</button>
+            <button id="btn-clear" class="mc-btn mc-btn-sm" type="button" data-i18n="terminal.clear">Clear</button>
+          </div>
+        </div>
+
+        <div id="password-warning-banner" class="mc-banner mc-password-warning hidden" hidden>
+          <span role="status" data-i18n="pw_banner.text">This panel is using an auto-generated one-time initial password. Change it now.</span>
+          <button id="btn-warning-change-password" class="mc-btn mc-btn-gold mc-btn-sm" type="button" aria-haspopup="dialog" data-i18n="pw_banner.action">Change Password</button>
+        </div>
+
+        <div id="auth-action-banner" class="mc-banner hidden">
+          <span id="auth-banner-text" role="status"></span>
+          <button id="btn-open-ms-auth" class="mc-btn mc-btn-diamond mc-btn-sm" type="button" data-i18n="ms.banner_open">View Code</button>
+          <button id="btn-dismiss-auth-banner" class="mc-btn mc-btn-sm" type="button" data-i18n="ms.banner_dismiss">Dismiss</button>
+        </div>
+
+        <div id="telemetry-bar" class="mc-telemetry-bar" role="region" aria-label="Survival Telemetry" data-i18n-aria="telemetry.bar_aria">
+          <div class="mc-telemetry-meters">
+            <div class="mc-telemetry-pill is-hp" title="Health" data-i18n-title="telemetry.hp">
+              <span class="mc-telemetry-label" data-i18n="telemetry.hp_short">HP</span>
+              <span class="mc-telemetry-meter" aria-hidden="true"><span id="telemetry-hp-fill" class="mc-telemetry-fill is-hp"></span></span>
+              <strong id="telemetry-hp-val">—</strong>
+            </div>
+            <div class="mc-telemetry-pill is-food" title="Food" data-i18n-title="telemetry.food">
+              <span class="mc-telemetry-label" data-i18n="telemetry.food_short">Food</span>
+              <span class="mc-telemetry-meter" aria-hidden="true"><span id="telemetry-food-fill" class="mc-telemetry-fill is-food"></span></span>
+              <strong id="telemetry-food-val">—</strong>
+            </div>
+            <span id="telemetry-xp-badge" class="mc-badge is-muted" title="XP Level" data-i18n-title="telemetry.xp">Lv —</span>
+            <span id="telemetry-tps-badge" class="mc-badge is-muted" title="Estimated TPS" data-i18n-title="telemetry.tps">TPS —</span>
+          </div>
+          <div class="mc-telemetry-actions">
+            <div class="mc-players-popover-wrap">
+              <button id="btn-telemetry-players" class="mc-btn mc-btn-sm" type="button" aria-expanded="false" aria-controls="telemetry-players-popover">
+                <span data-i18n="telemetry.players">Players</span> <strong id="telemetry-players-count">0</strong>
+              </button>
+              <div id="telemetry-players-popover" class="mc-players-popover hidden" role="dialog" aria-labelledby="telemetry-players-title" hidden>
+                <header class="mc-players-popover-header">
+                  <strong id="telemetry-players-title" data-i18n="telemetry.players_title">Online Players</strong>
+                  <span id="telemetry-self-ping" class="mc-badge is-muted"></span>
+                  <button id="btn-close-players-popover" class="mc-btn mc-btn-sm mc-btn-icon" type="button" aria-label="Close" data-i18n-aria="common.close">×</button>
+                </header>
+                <ul id="telemetry-players-list" class="mc-players-list" role="list"></ul>
+                <p id="telemetry-players-empty" class="mc-form-note hidden" data-i18n="telemetry.players_empty" hidden>No players reported yet.</p>
+              </div>
+            </div>
+            <button id="btn-telemetry-respawn" class="mc-btn mc-btn-danger mc-btn-sm hidden" type="button" data-i18n="telemetry.respawn" hidden>Respawn</button>
+          </div>
+        </div>
+
+        <section id="view-terminal" class="mc-view mc-console-wrap" role="tabpanel" aria-labelledby="tab-terminal">
+          <div id="console-box" class="mc-console" role="log" aria-live="polite" aria-label="Chat log" tabindex="0"></div>
+          <div id="quick-hotbar" class="mc-hotbar" role="group" aria-label="Quick commands">
+            <button class="mc-hotbar-slot quick-cmd" type="button" data-cmd="/ping">/ping</button>
+            <button class="mc-hotbar-slot quick-cmd" type="button" data-cmd="/money">/money</button>
+            <button class="mc-hotbar-slot quick-cmd" type="button" data-cmd="/list">/list</button>
+            <button class="mc-hotbar-slot quick-cmd" type="button" data-cmd="/spawn">/spawn</button>
+            <button class="mc-hotbar-slot quick-cmd" type="button" data-cmd="/tps">/tps</button>
+            <button class="mc-hotbar-slot quick-cmd" type="button" data-cmd="/home">/home</button>
+          </div>
+          <div id="command-dock" class="mc-cmd-dock">
+            <span id="cmd-prefix" aria-hidden="true">&gt;</span>
+            <button id="cmd-pin-badge" class="mc-btn mc-btn-sm mc-btn-gold hidden" type="button" aria-label="Unlock command PIN">[PIN]</button>
+            <label class="sr-only" for="cmd-input" data-i18n="terminal.placeholder">Enter chat message or /command</label>
+            <input id="cmd-input" class="mc-input" type="text" placeholder="Enter chat message or /command" data-i18n-placeholder="terminal.placeholder" autocomplete="off">
+            <button id="btn-send" class="mc-btn mc-btn-primary" type="button" data-i18n="terminal.send">Send</button>
+          </div>
+        </section>
+
+        <section id="view-afk" class="mc-view hidden" role="tabpanel" aria-labelledby="tab-afk">
+          <form id="afk-config-form" method="post">
+            <div class="mc-afk-grid">
+              <fieldset class="mc-subpanel">
+                <legend class="mc-panel-title" data-i18n="afk.relog_title">Auto Relog</legend>
+                <div class="mc-form-grid">
+                  <div class="mc-field">
+                    <input id="afk-relog-enabled" class="mc-checkbox" type="checkbox" name="relog_enabled">
+                    <label for="afk-relog-enabled" data-i18n="afk.relog_enable">Reconnect automatically on disconnect</label>
+                  </div>
+                  <div class="mc-field">
+                    <input id="afk-relog-ignore-kick" class="mc-checkbox" type="checkbox" name="relog_ignore_kick">
+                    <label for="afk-relog-ignore-kick" data-i18n="afk.relog_ignore_kick">Keep retrying after server kick</label>
+                  </div>
+                  <div class="mc-field">
+                    <label for="afk-relog-delay" data-i18n="afk.relog_delay">Delay (s)</label>
+                    <input id="afk-relog-delay" class="mc-input" type="number" name="relog_delay" min="0" step="any">
+                  </div>
+                  <div class="mc-field">
+                    <label for="afk-relog-retries" data-i18n="afk.relog_max">Max retries (-1 = infinite)</label>
+                    <input id="afk-relog-retries" class="mc-input" type="number" name="relog_retries" min="-1">
+                  </div>
+                </div>
+              </fieldset>
+
+              <fieldset class="mc-subpanel">
+                <legend class="mc-panel-title" data-i18n="afk.anti_title">Anti-AFK Heartbeat</legend>
+                <div class="mc-form-grid">
+                  <div class="mc-field">
+                    <input id="afk-anti-enabled" class="mc-checkbox" type="checkbox" name="anti_enabled">
+                    <label for="afk-anti-enabled" data-i18n="afk.anti_enable">Send periodic keep-alive action</label>
+                  </div>
+                  <div class="mc-field">
+                    <label for="afk-anti-delay" data-i18n="afk.anti_interval">Interval (s)</label>
+                    <input id="afk-anti-delay" class="mc-input" type="number" name="anti_delay" min="0" step="any">
+                  </div>
+                </div>
+                <div class="mc-field">
+                  <label for="afk-anti-cmd" data-i18n="afk.anti_command">Heartbeat Command</label>
+                  <input id="afk-anti-cmd" class="mc-input" type="text" name="anti_cmd" autocomplete="off">
+                </div>
+                <div class="mc-stat-strip">
+                  <span><span data-i18n="afk.sent_count">Heartbeats Sent</span> <strong id="afk-sent-count">0</strong></span>
+                  <span><span data-i18n="afk.last_sent">Last Sent</span> <strong id="afk-last-sent">—</strong></span>
+                </div>
+              </fieldset>
+
+              <fieldset class="mc-subpanel">
+                <legend class="mc-panel-title" data-i18n="afk.keeper_title">Block Keeper (C08)</legend>
+                <div class="mc-form-grid">
+                  <div class="mc-field">
+                    <input id="afk-keeper-enabled" class="mc-checkbox" type="checkbox" name="keeper_enabled">
+                    <label for="afk-keeper-enabled" data-i18n="afk.keeper_enable">Enable block keeper</label>
+                  </div>
+                  <div class="mc-field">
+                    <label for="afk-keeper-interval" data-i18n="afk.keeper_interval">Interval (s)</label>
+                    <input id="afk-keeper-interval" class="mc-input" type="number" name="keeper_interval" min="0" step="any">
+                  </div>
+                  <div class="mc-field">
+                    <label for="afk-keeper-x" data-i18n="afk.keeper_x">Block X</label>
+                    <input id="afk-keeper-x" class="mc-input" type="number" name="keeper_x">
+                  </div>
+                  <div class="mc-field">
+                    <label for="afk-keeper-y" data-i18n="afk.keeper_y">Block Y</label>
+                    <input id="afk-keeper-y" class="mc-input" type="number" name="keeper_y">
+                  </div>
+                  <div class="mc-field">
+                    <label for="afk-keeper-z" data-i18n="afk.keeper_z">Block Z</label>
+                    <input id="afk-keeper-z" class="mc-input" type="number" name="keeper_z">
+                  </div>
+                  <div class="mc-field">
+                    <label for="afk-keeper-dir" data-i18n="afk.keeper_face">Block Face</label>
+                    <select id="afk-keeper-dir" class="mc-select" name="keeper_dir">
+                      <option value="0" data-i18n="afk.face_0">0 · Bottom (-Y)</option>
+                      <option value="1" data-i18n="afk.face_1">1 · Top (+Y)</option>
+                      <option value="2" data-i18n="afk.face_2">2 · North (-Z)</option>
+                      <option value="3" data-i18n="afk.face_3">3 · South (+Z)</option>
+                      <option value="4" data-i18n="afk.face_4">4 · West (-X)</option>
+                      <option value="5" data-i18n="afk.face_5">5 · East (+X)</option>
+                    </select>
+                  </div>
+                  <div class="mc-field">
+                    <label for="afk-keeper-autoclose" data-i18n="afk.keeper_delay">Auto-Close Delay (s)</label>
+                    <input id="afk-keeper-autoclose" class="mc-input" type="number" name="keeper_autoclose" min="0" step="any">
+                  </div>
+                  <div class="mc-field">
+                    <label for="afk-keeper-timeout" data-i18n="afk.keeper_timeout">GUI Timeout (s)</label>
+                    <input id="afk-keeper-timeout" class="mc-input" type="number" name="keeper_timeout" min="0" step="any">
+                  </div>
+                </div>
+                <div class="mc-stat-strip">
+                  <button id="btn-block-interact-now" class="mc-btn mc-btn-gold" type="button" data-i18n="afk.keeper_now">Right-Click Test</button>
+                  <span id="afk-keeper-gui-status" class="mc-badge" role="status" data-i18n="afk.gui_waiting">Idle</span>
+                </div>
+              </fieldset>
+
+              <fieldset class="mc-subpanel">
+                <legend class="mc-panel-title" data-i18n="afk.guard_title">Low-HP Safety Guard</legend>
+                <div class="mc-form-grid">
+                  <div class="mc-field">
+                    <input id="afk-guard-enabled" class="mc-checkbox" type="checkbox" name="guard_enabled">
+                    <label for="afk-guard-enabled" data-i18n="afk.guard_enable">Enable low-HP safety guard</label>
+                  </div>
+                  <div class="mc-field">
+                    <input id="afk-guard-autorespawn" class="mc-checkbox" type="checkbox" name="guard_autorespawn">
+                    <label for="afk-guard-autorespawn" data-i18n="afk.guard_autorespawn">Auto-respawn on death</label>
+                  </div>
+                  <div class="mc-field">
+                    <label for="afk-guard-threshold" data-i18n="afk.guard_threshold">HP Threshold (1–20)</label>
+                    <input id="afk-guard-threshold" class="mc-input" type="number" name="guard_threshold" min="1" max="20" step="0.5" value="6">
+                  </div>
+                  <div class="mc-field">
+                    <label for="afk-guard-action" data-i18n="afk.guard_action">Low-HP Action</label>
+                    <select id="afk-guard-action" class="mc-select" name="guard_action" data-value-type="string">
+                      <option value="disconnect" data-i18n="afk.guard_action_disconnect">Disconnect &amp; Pause Relog</option>
+                      <option value="alert" data-i18n="afk.guard_action_alert">Alert Only</option>
+                    </select>
+                  </div>
+                  <div class="mc-field">
+                    <label for="afk-guard-low-tps" data-i18n="afk.guard_low_tps">Low-TPS Alert Threshold (0 = off)</label>
+                    <input id="afk-guard-low-tps" class="mc-input" type="number" name="guard_low_tps" min="0" max="20" step="0.5" value="0">
+                  </div>
+                </div>
+              </fieldset>
+            </div>
+            <footer class="mc-stat-strip">
+              <button id="btn-save-afk" class="mc-btn mc-btn-primary" type="submit" data-i18n="afk.save" disabled>Save &amp; Apply</button>
+              <button id="btn-afk-quest-presets" class="mc-btn" type="button" aria-haspopup="dialog" aria-controls="quest-presets-modal" data-i18n="qpreset.manage" disabled>Manage Presets</button>
+              <button id="btn-reload-afk" class="mc-btn" type="button" data-i18n="afk.reload">Reload</button>
+            </footer>
+          </form>
+        </section>
+
+        <section id="view-inventory" class="mc-view hidden" role="tabpanel" aria-label="Inventory" data-i18n-aria="tab.inventory"></section>
+        <section id="view-quests" class="mc-view hidden" role="tabpanel" aria-label="Quests" data-i18n-aria="tab.quests"></section>
+        <section id="view-quests-2d" class="mc-view hidden" role="tabpanel" aria-label="Quests 2D" data-i18n-aria="tab.quests_2d"></section>
+        <section id="view-vending" class="mc-view hidden" role="tabpanel" aria-label="Vending" data-i18n-aria="tab.vending"></section>
+      </main>
+    </div>
+  </div>
+
+  <div id="drawer-backdrop" class="mc-drawer-backdrop hidden" aria-hidden="true"></div>
+  <aside id="mobile-drawer" class="mc-drawer hidden" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
+    <header class="mc-panel-header">
+      <h2 id="drawer-title" class="mc-panel-title" data-i18n="drawer.title">Instance Menu</h2>
+      <button id="btn-close-drawer" class="mc-btn mc-btn-sm" type="button" data-i18n="drawer.close">Close</button>
+    </header>
+    <section class="mc-panel" aria-labelledby="drawer-roster-title">
+      <header class="mc-panel-header">
+        <h3 id="drawer-roster-title" class="mc-panel-title" data-i18n="sidebar.instances">Instances</h3>
+        <button id="drawer-btn-add-instance" class="mc-btn mc-btn-primary mc-btn-sm" type="button" data-i18n="sidebar.new">+ New</button>
+      </header>
+      <div id="drawer-bot-roster" class="mc-roster"></div>
+    </section>
+    <section class="mc-panel" aria-labelledby="drawer-active-title">
+      <header class="mc-panel-header">
+        <h3 id="drawer-active-title" class="mc-panel-title" data-i18n="sidebar.current">Active Instance</h3>
+      </header>
+      <div id="drawer-active-summary" class="mc-subpanel">—</div>
+      <div class="mc-stat-strip">
+        <button id="drawer-btn-start" class="mc-btn mc-btn-primary mc-btn-sm" type="button" data-i18n="sidebar.start">Start</button>
+        <button id="drawer-btn-stop" class="mc-btn mc-btn-danger mc-btn-sm" type="button" data-i18n="sidebar.stop">Stop</button>
+      </div>
+      <div class="mc-mode-switch" role="group" aria-label="Mode switch" data-i18n-aria="nav.mode_switch">
+        <button id="drawer-btn-mode-afk" class="mc-mode-btn" type="button" data-i18n="mode.afk">AFK Mode</button>
+        <button id="drawer-btn-mode-gtnh" class="mc-mode-btn" type="button" data-i18n="mode.gtnh">GTNH Interactive</button>
+      </div>
+    </section>
+    <div class="mc-stat-strip" role="group" aria-label="Console actions" data-i18n-aria="drawer.console_actions">
+      <button id="drawer-btn-lang" class="mc-btn mc-btn-sm" type="button" data-i18n="lang.switch_label">EN ⇄ 中文</button>
+      <button id="drawer-btn-theme" class="mc-btn mc-btn-sm mc-theme-btn" type="button">Dark ⇄ Classic</button>
+      <button id="drawer-btn-auth" class="mc-btn mc-btn-sm" type="button" data-i18n="top.auth">Auth</button>
+      <button id="drawer-btn-change-password" class="mc-btn mc-btn-sm" type="button" aria-haspopup="dialog" data-i18n="top.change_password" disabled>Password</button>
+      <button id="drawer-btn-alerts" class="mc-btn mc-btn-sm" type="button" aria-haspopup="dialog" aria-controls="alerts-modal" data-i18n="sidebar.alerts" disabled>Alerts</button>
+      <button id="drawer-btn-ops" class="mc-btn mc-btn-sm" type="button" aria-haspopup="dialog" aria-controls="ops-modal" data-i18n="sidebar.ops" disabled>Backup &amp; Audit</button>
+      <button id="drawer-btn-about" class="mc-btn mc-btn-sm" type="button" aria-haspopup="dialog" data-i18n="sidebar.about">About / GitHub</button>
+      <button id="drawer-btn-logout" class="mc-btn mc-btn-sm mc-btn-danger" type="button" data-i18n="top.logout">Sign Out</button>
+    </div>
+  </aside>
+
+  <div id="auth-modal" class="mc-modal-backdrop hidden">
+    <section class="mc-modal" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+      <header class="mc-panel-header">
+        <h2 id="auth-title" class="mc-panel-title" data-i18n="auth.title">Console Sign In</h2>
+        <button id="btn-close-auth" class="mc-btn mc-btn-sm hidden" type="button" data-i18n="common.close" hidden>Close</button>
+      </header>
+      <form id="auth-form" method="post">
+        <div class="mc-field">
+          <label for="password-input" data-i18n="auth.password">Console Password</label>
+          <input id="password-input" class="mc-input" type="password" name="password" autocomplete="current-password" aria-describedby="auth-error" required>
+        </div>
+        <p id="auth-error" class="mc-form-error" role="alert"></p>
+        <button id="btn-login" class="mc-btn mc-btn-primary" type="submit" data-i18n="auth.submit">Sign In</button>
+      </form>
+    </section>
+  </div>
+
+  <div id="password-modal" class="mc-modal-backdrop hidden" hidden>
+    <section class="mc-modal" role="dialog" aria-modal="true" aria-labelledby="password-title">
+      <header class="mc-panel-header">
+        <h2 id="password-title" class="mc-panel-title" data-i18n="pw.title">Change Console Password</h2>
+        <button id="btn-close-password" class="mc-btn mc-btn-sm" type="button" data-i18n="common.close">Close</button>
+      </header>
+      <form id="password-form" class="mc-password-form" method="post">
+        <div class="mc-field">
+          <label for="current-password" data-i18n="pw.current">Current Password</label>
+          <input id="current-password" class="mc-input" type="password" name="current_password" autocomplete="current-password" required>
+        </div>
+        <div class="mc-field">
+          <label for="new-password" data-i18n="pw.new">New Password (8–128 characters)</label>
+          <input id="new-password" class="mc-input" type="password" name="new_password" autocomplete="new-password" aria-describedby="password-error" required>
+        </div>
+        <div class="mc-field">
+          <label for="confirm-new-password" data-i18n="pw.confirm">Confirm New Password</label>
+          <input id="confirm-new-password" class="mc-input" type="password" autocomplete="new-password" aria-describedby="password-error" required>
+        </div>
+        <p id="password-error" class="mc-form-error" role="alert"></p>
+        <button id="btn-save-password" class="mc-btn mc-btn-primary" type="submit" data-i18n="pw.submit">Save Password</button>
+      </form>
+    </section>
+  </div>
+
+  <div id="add-instance-modal" class="mc-modal-backdrop hidden" hidden>
+    <section class="mc-modal mc-modal-instance" role="dialog" aria-modal="true" aria-labelledby="add-instance-title" aria-describedby="add-instance-intro">
+      <header class="mc-panel-header">
+        <div>
+          <h2 id="add-instance-title" class="mc-panel-title" data-i18n="inst.add_title">New Instance</h2>
+          <p id="add-instance-intro" class="mc-form-note" data-i18n="inst.add_intro">Configure the server address and account to launch an instance.</p>
+        </div>
+        <button id="btn-close-add-instance" class="mc-btn mc-btn-sm" type="button" data-i18n="common.close">Close</button>
+      </header>
+      <form id="add-instance-form" class="mc-instance-form" method="post">
+        <div class="mc-instance-form-body">
+          <section class="mc-subpanel mc-form-section" aria-labelledby="add-inst-server-title">
+            <h3 id="add-inst-server-title" class="mc-panel-title" data-i18n="inst.sec_server">Basic Info &amp; Server</h3>
+            <div class="mc-field">
+              <label for="add-inst-name" data-i18n="inst.name">Instance Name</label>
+              <input id="add-inst-name" class="mc-input" type="text" name="name" placeholder="e.g. AFK Account 1" data-i18n-placeholder="inst.name_placeholder" required>
+            </div>
+            <div class="mc-server-row">
+              <div class="mc-field">
+                <label for="add-inst-host" data-i18n="inst.host">Server Address</label>
+                <input id="add-inst-host" class="mc-input" type="text" name="host" placeholder="mc.example.com" spellcheck="false" aria-describedby="add-inst-host-hint" required>
+              </div>
+              <div class="mc-field">
+                <label for="add-inst-port" data-i18n="inst.port">Port</label>
+                <input id="add-inst-port" class="mc-input" type="number" name="port" value="25565" min="1" max="65535">
+              </div>
+            </div>
+            <p id="add-inst-host-hint" class="mc-form-note" data-i18n="inst.host_hint">Supports host:port and IPv6. Use [address]:port for IPv6 with port.</p>
+          </section>
+
+          <section class="mc-subpanel mc-form-section" aria-labelledby="add-inst-account-title">
+            <h3 id="add-inst-account-title" class="mc-panel-title" data-i18n="inst.sec_account">Account &amp; Authentication</h3>
+            <select id="add-inst-account-type" name="account_type" hidden>
+              <option value="microsoft" selected>Microsoft</option>
+              <option value="yggdrasil">Yggdrasil</option>
+              <option value="offline">Offline</option>
+            </select>
+            <div class="mc-mode-switch mc-segment-group" role="group" aria-label="Authentication type" data-add-choice="add-inst-account-type">
+              <button class="mc-mode-btn" type="button" value="microsoft" aria-pressed="true" data-i18n="inst.auth_ms">Microsoft</button>
+              <button class="mc-mode-btn" type="button" value="yggdrasil" aria-pressed="false" data-i18n="inst.auth_ygg">Yggdrasil</button>
+              <button class="mc-mode-btn" type="button" value="offline" aria-pressed="false" data-i18n="inst.auth_offline">Offline</button>
+            </div>
+            <div class="mc-account-row">
+              <div class="mc-field">
+                <label id="add-inst-login-label" for="add-inst-login" data-i18n="inst.login_ms_label">Account Note (optional)</label>
+                <input id="add-inst-login" class="mc-input" type="text" name="login" placeholder="Optional; resolved automatically after sign-in" autocomplete="off" spellcheck="false" aria-describedby="add-inst-auth-hint">
+              </div>
+              <div class="mc-field hidden" hidden>
+                <label for="add-inst-password" data-i18n="inst.password">Account Password</label>
+                <input id="add-inst-password" class="mc-input" type="password" name="account_password" autocomplete="new-password" disabled>
+              </div>
+            </div>
+            <div class="mc-field hidden" hidden>
+              <label for="add-inst-auth-url" data-i18n="inst.auth_url">Yggdrasil API URL</label>
+              <input id="add-inst-auth-url" class="mc-input" type="url" name="auth_url" placeholder="https://skin.example.com/api/yggdrasil" spellcheck="false" aria-describedby="add-inst-auth-hint" disabled>
+            </div>
+            <p id="add-inst-auth-hint" class="mc-form-hint" data-i18n="inst.login_ms_hint">A Microsoft device code prompt will appear on start—no password required here.</p>
+          </section>
+
+          <section class="mc-subpanel mc-form-section" aria-labelledby="add-inst-mode-title">
+            <h3 id="add-inst-mode-title" class="mc-panel-title" data-i18n="inst.sec_mode">Mode &amp; Security</h3>
+            <select id="add-inst-mode" name="mode" hidden>
+              <option value="afk" selected>AFK Mode</option>
+              <option value="gtnh_interactive">GTNH Interactive</option>
+            </select>
+            <div class="mc-mode-cards" role="group" aria-label="Mode" data-add-choice="add-inst-mode">
+              <button class="mc-btn mc-mode-card" type="button" value="afk" aria-pressed="true">
+                <strong data-i18n="inst.mode_afk_title">AFK Mode</strong>
+                <span data-i18n="inst.mode_afk_desc">Lowest overhead for 24/7 stay-online and chat monitoring.</span>
+              </button>
+              <button class="mc-btn mc-mode-card" type="button" value="gtnh_interactive" aria-pressed="false" aria-controls="group-add-inst-vending-coords">
+                <strong data-i18n="inst.mode_gtnh_title">GTNH Interactive</strong>
+                <span data-i18n="inst.mode_gtnh_desc">Full inventory, 2D quest book, and VendingMachine controls.</span>
+              </button>
+            </div>
+            <fieldset id="group-add-inst-vending-coords" class="mc-vending-coords hidden" aria-describedby="add-inst-vending-hint" hidden disabled>
+              <legend data-i18n="inst.vending_coords">Vending Machine Coordinates (optional)</legend>
+              <p id="add-inst-vending-hint" class="mc-form-note" data-i18n="inst.vending_hint">Optional—stand in front of a vending machine in-game and click Locate &amp; Open.</p>
+              <div class="mc-coordinate-row">
+                <div class="mc-field">
+                  <label for="add-inst-vm-dim" data-i18n="inst.vending_dim">Dim</label>
+                  <input id="add-inst-vm-dim" class="mc-input" type="number" name="vm_dim" value="0">
+                </div>
+                <div class="mc-field">
+                  <label for="add-inst-vm-x">X</label>
+                  <input id="add-inst-vm-x" class="mc-input" type="number" name="vm_x">
+                </div>
+                <div class="mc-field">
+                  <label for="add-inst-vm-y">Y</label>
+                  <input id="add-inst-vm-y" class="mc-input" type="number" name="vm_y">
+                </div>
+                <div class="mc-field">
+                  <label for="add-inst-vm-z">Z</label>
+                  <input id="add-inst-vm-z" class="mc-input" type="number" name="vm_z">
+                </div>
+              </div>
+            </fieldset>
+            <div class="mc-security-row">
+              <div class="mc-field">
+                <label for="add-inst-pin" data-i18n="inst.pin_label">Instance PIN (optional, 4–16 chars)</label>
+                <input id="add-inst-pin" class="mc-input" type="password" name="pin" placeholder="Leave blank for no PIN lock" data-i18n-placeholder="inst.pin_placeholder" minlength="4" maxlength="16" autocomplete="new-password">
+              </div>
+              <label class="mc-field mc-startup-toggle" for="add-inst-autostart">
+                <input id="add-inst-autostart" class="mc-checkbox" type="checkbox" name="autostart" checked>
+                <span data-i18n="inst.autostart">Start immediately after creation</span>
+              </label>
+            </div>
+          </section>
+        </div>
+        <footer class="mc-modal-footer">
+          <p id="add-instance-error" class="mc-form-error" role="alert"></p>
+          <div class="mc-modal-actions">
+            <button id="btn-cancel-add-instance" class="mc-btn" type="button" data-i18n="common.cancel">Cancel</button>
+            <button id="btn-submit-add-instance" class="mc-btn mc-btn-primary" type="submit" data-i18n="inst.add_submit">Create Instance</button>
+          </div>
+        </footer>
+      </form>
+    </section>
+  </div>
+
+  <div id="edit-instance-modal" class="mc-modal-backdrop hidden" hidden>
+    <section class="mc-modal mc-modal-instance" role="dialog" aria-modal="true" aria-labelledby="edit-instance-title" aria-describedby="edit-instance-intro">
+      <header class="mc-panel-header">
+        <div>
+          <h2 id="edit-instance-title" class="mc-panel-title" data-i18n="inst.edit_title">Edit Instance</h2>
+          <p id="edit-instance-intro" class="mc-form-note" data-i18n="inst.edit_intro">Update server connection, account credentials, or PIN lock.</p>
+        </div>
+        <button id="btn-close-edit-instance" class="mc-btn mc-btn-sm" type="button" data-i18n="common.close">Close</button>
+      </header>
+      <form id="edit-instance-form" class="mc-instance-form" method="post">
+        <div class="mc-instance-form-body">
+          <section class="mc-subpanel mc-form-section" aria-labelledby="edit-inst-server-title">
+            <h3 id="edit-inst-server-title" class="mc-panel-title" data-i18n="inst.sec_server">Basic Info &amp; Server</h3>
+            <div class="mc-field">
+              <label for="edit-inst-name" data-i18n="inst.name">Instance Name</label>
+              <input id="edit-inst-name" class="mc-input" type="text" name="name" required>
+            </div>
+            <div class="mc-server-row">
+              <div class="mc-field">
+                <label for="edit-inst-host" data-i18n="inst.host">Server Address</label>
+                <input id="edit-inst-host" class="mc-input" type="text" name="host" placeholder="mc.example.com" spellcheck="false" required>
+              </div>
+              <div class="mc-field">
+                <label for="edit-inst-port" data-i18n="inst.port">Port</label>
+                <input id="edit-inst-port" class="mc-input" type="number" name="port" value="25565" min="1" max="65535">
+              </div>
+            </div>
+            <p class="mc-form-note" data-i18n="inst.host_hint">Supports host:port and IPv6. Use [address]:port for IPv6 with port.</p>
+          </section>
+
+          <section class="mc-subpanel mc-form-section" aria-labelledby="edit-inst-account-title">
+            <h3 id="edit-inst-account-title" class="mc-panel-title" data-i18n="inst.sec_account">Account &amp; Authentication</h3>
+            <select id="edit-inst-account-type" name="account_type" hidden>
+              <option value="microsoft">Microsoft</option>
+              <option value="yggdrasil">Yggdrasil</option>
+              <option value="offline">Offline</option>
+            </select>
+            <div class="mc-mode-switch mc-segment-group" role="group" aria-label="Authentication type" data-edit-choice="edit-inst-account-type">
+              <button class="mc-mode-btn" type="button" value="microsoft" aria-pressed="true" data-i18n="inst.auth_ms">Microsoft</button>
+              <button class="mc-mode-btn" type="button" value="yggdrasil" aria-pressed="false" data-i18n="inst.auth_ygg">Yggdrasil</button>
+              <button class="mc-mode-btn" type="button" value="offline" aria-pressed="false" data-i18n="inst.auth_offline">Offline</button>
+            </div>
+            <div class="mc-account-row">
+              <div class="mc-field">
+                <label id="edit-inst-login-label" for="edit-inst-login" data-i18n="inst.login_ms_label">Account Note (optional)</label>
+                <input id="edit-inst-login" class="mc-input" type="text" name="login" autocomplete="off" spellcheck="false" aria-describedby="edit-inst-auth-hint">
+              </div>
+              <div class="mc-field hidden" hidden>
+                <label for="edit-inst-password" data-i18n="inst.password">Account Password</label>
+                <input id="edit-inst-password" class="mc-input" type="password" name="account_password" placeholder="Leave blank to keep current password" data-i18n-placeholder="inst.password_edit_placeholder" autocomplete="new-password" disabled>
+              </div>
+            </div>
+            <div class="mc-field hidden" hidden>
+              <label for="edit-inst-auth-url" data-i18n="inst.auth_url">Yggdrasil API URL</label>
+              <input id="edit-inst-auth-url" class="mc-input" type="url" name="auth_url" placeholder="https://skin.example.com/api/yggdrasil" spellcheck="false" aria-describedby="edit-inst-auth-hint" disabled>
+            </div>
+            <p id="edit-inst-auth-hint" class="mc-form-hint" data-i18n="inst.login_ms_hint">A Microsoft device code prompt will appear on start—no password required here.</p>
+          </section>
+
+          <section class="mc-subpanel mc-form-section" aria-labelledby="edit-inst-security-title">
+            <h3 id="edit-inst-security-title" class="mc-panel-title" data-i18n="inst.sec_mode">Mode &amp; Security</h3>
+            <div class="mc-security-row">
+              <div class="mc-field">
+                <label for="edit-inst-new-pin" data-i18n="inst.pin_new_label">New PIN (optional, 4–16 chars)</label>
+                <input id="edit-inst-new-pin" class="mc-input" type="password" name="new_pin" placeholder="Leave blank to keep current PIN" data-i18n-placeholder="inst.pin_new_placeholder" minlength="4" maxlength="16" autocomplete="new-password">
+              </div>
+              <label id="edit-inst-clear-pin-wrap" class="mc-field mc-startup-toggle hidden" for="edit-inst-clear-pin" hidden>
+                <input id="edit-inst-clear-pin" class="mc-checkbox" type="checkbox" name="clear_pin">
+                <span data-i18n="inst.pin_clear">Remove existing PIN lock</span>
+              </label>
+            </div>
+            <div class="mc-edit-options">
+              <label class="mc-field mc-startup-toggle" for="edit-inst-reset-vending">
+                <input id="edit-inst-reset-vending" class="mc-checkbox" type="checkbox" name="reset_vending_on_server_change" checked>
+                <span data-i18n="inst.edit_reset_vending">Reset saved vending coordinates &amp; pause auto-buy when server changes</span>
+              </label>
+              <label id="edit-inst-reconnect-wrap" class="mc-field mc-startup-toggle hidden" for="edit-inst-reconnect" hidden>
+                <input id="edit-inst-reconnect" class="mc-checkbox" type="checkbox" name="reconnect" checked>
+                <span data-i18n="inst.edit_reconnect">Reconnect immediately after saving connection changes</span>
+              </label>
+            </div>
+          </section>
+        </div>
+        <footer class="mc-modal-footer">
+          <p id="edit-instance-error" class="mc-form-error" role="alert"></p>
+          <div class="mc-modal-actions">
+            <button id="btn-cancel-edit-instance" class="mc-btn" type="button" data-i18n="common.cancel">Cancel</button>
+            <button id="btn-submit-edit-instance" class="mc-btn mc-btn-primary" type="submit" data-i18n="inst.edit_submit">Save Changes</button>
+          </div>
+        </footer>
+      </form>
+    </section>
+  </div>
+
+  <div id="pin-unlock-modal" class="mc-modal-backdrop hidden">
+    <section class="mc-modal" role="dialog" aria-modal="true" aria-labelledby="pin-unlock-title">
+      <header class="mc-panel-header">
+        <h2 id="pin-unlock-title" class="mc-panel-title" data-i18n="pin.title">Unlock Instance</h2>
+      </header>
+      <div class="mc-field">
+        <label for="pin-unlock-input" data-i18n="pin.label">Instance PIN</label>
+        <input id="pin-unlock-input" class="mc-input" type="password" autocomplete="off" aria-describedby="pin-unlock-error">
+      </div>
+      <p id="pin-unlock-error" role="alert"></p>
+      <footer class="mc-stat-strip">
+        <button id="btn-cancel-pin-unlock" class="mc-btn" type="button" data-i18n="common.cancel">Cancel</button>
+        <button id="btn-confirm-pin-unlock" class="mc-btn mc-btn-gold" type="button" data-i18n="pin.submit">Unlock</button>
+      </footer>
+    </section>
+  </div>
+
+  <div id="ms-auth-modal" class="mc-modal-backdrop hidden">
+    <section class="mc-modal" role="dialog" aria-modal="true" aria-labelledby="ms-auth-title">
+      <header class="mc-panel-header">
+        <div class="mc-ms-auth-heading">
+          <img class="mc-pixel-art" src="/static/logo.svg" width="20" height="20" alt="">
+          <h2 id="ms-auth-title" class="mc-panel-title" data-i18n="ms.title">Microsoft Device Login</h2>
+        </div>
+        <button id="btn-close-ms-auth" class="mc-btn mc-btn-sm" type="button" data-i18n="common.close">Close</button>
+      </header>
+      <p data-i18n="ms.desc">Copy the device code below and complete sign-in on Microsoft.</p>
+      <div class="mc-stat-strip">
+        <code id="ms-auth-code">—</code>
+        <button id="btn-copy-ms-code" class="mc-btn mc-btn-sm" type="button" data-i18n="ms.copy">Copy Code</button>
+        <a id="ms-auth-link" class="mc-btn mc-btn-diamond" href="https://www.microsoft.com/link" target="_blank" rel="noopener noreferrer" data-i18n="ms.open">Open Microsoft Login</a>
+      </div>
+      <p id="ms-auth-status" role="status"></p>
+    </section>
+  </div>
+
+  <div id="confirm-modal" class="mc-modal-backdrop hidden">
+    <section class="mc-modal" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-message">
+      <header class="mc-panel-header">
+        <h2 id="confirm-title" class="mc-panel-title" data-i18n="confirm.title">Confirm Action</h2>
+      </header>
+      <p id="confirm-message"></p>
+      <footer class="mc-stat-strip">
+        <button id="btn-cancel-confirm" class="mc-btn" type="button" data-i18n="common.cancel">Cancel</button>
+        <button id="btn-ok-confirm" class="mc-btn mc-btn-danger" type="button" data-i18n="common.confirm">Confirm</button>
+      </footer>
+    </section>
+  </div>
+
+  <div id="about-modal" class="mc-modal-backdrop hidden" hidden>
+    <section class="mc-modal mc-modal-about" role="dialog" aria-modal="true" aria-labelledby="about-title">
+      <div class="mc-about-banner">
+        <button id="btn-close-about" class="mc-about-close" type="button" aria-label="Close About dialog" data-i18n="common.close" data-i18n-aria="about.close_aria">Close</button>
+        <div class="mc-about-hero">
+          <div class="mc-about-logo-well">
+            <img class="mc-pixel-art mc-about-logo" src="/static/logo.svg" width="48" height="48" alt="MCC-web Logo">
+          </div>
+          <div class="mc-about-summary">
+            <div class="mc-about-title-row">
+              <h2 id="about-title" class="mc-about-title">MCC-web</h2>
+              <span class="mc-about-tag">v0.5.0</span>
+              <span class="mc-about-tag is-license">GPL-3.0</span>
+            </div>
+            <p class="mc-about-desc" data-i18n="about.desc">Lightweight pure-Python headless client &amp; Web console for Minecraft 1.7.10 Forge / GTNH</p>
+          </div>
+        </div>
+        <div class="mc-about-links">
+          <a class="mc-btn mc-btn-primary mc-btn-sm" href="https://github.com/CaeliaEve/Mcc-Web" target="_blank" rel="noopener noreferrer" data-i18n="about.repo">GitHub Repo ↗</a>
+          <a class="mc-btn mc-btn-sm" href="https://github.com/CaeliaEve/Mcc-Web/issues" target="_blank" rel="noopener noreferrer" data-i18n="about.issues">Issues</a>
+          <a class="mc-btn mc-btn-sm" href="https://github.com/CaeliaEve/Mcc-Web/blob/main/LICENSE" target="_blank" rel="noopener noreferrer" data-i18n="about.license">License</a>
+        </div>
+      </div>
+      <div class="mc-about-body">
+        <div class="mc-about-contrib-row">
+          <span class="mc-about-label" data-i18n="about.contributors">Contributors</span>
+          <div id="about-contributors-list" class="mc-contributors-list"></div>
+        </div>
+        <div class="mc-about-divider" aria-hidden="true"></div>
+        <footer class="mc-about-credits" aria-label="Credits" data-i18n-aria="about.credits">
+          <span data-i18n="about.credits">Credits</span>
+          <span aria-hidden="true">·</span>
+          <a href="https://github.com/MCCTeam/Minecraft-Console-Client" target="_blank" rel="noopener noreferrer">Minecraft-Console-Client</a>
+          <span aria-hidden="true">·</span>
+          <a href="https://github.com/CaeliaEve/NeoNEI-Exporter" target="_blank" rel="noopener noreferrer">NeoNEI-Exporter</a>
+          <span aria-hidden="true">·</span>
+          <a href="https://github.com/GTNewHorizons" target="_blank" rel="noopener noreferrer">GT: New Horizons</a>
+        </footer>
+      </div>
+    </section>
+  </div>
+
+  <div id="alerts-modal" class="mc-modal-backdrop hidden" hidden>
+    <section class="mc-modal mc-modal-alerts" role="dialog" aria-modal="true" aria-labelledby="alerts-title">
+      <header class="mc-panel-header">
+        <h2 id="alerts-title" class="mc-panel-title" data-i18n="alerts.title">Notifications</h2>
+        <div id="alerts-network-badges" class="mc-alerts-network" role="group" aria-label="Delivery routing" data-i18n-aria="alerts.network"></div>
+        <button id="btn-close-alerts" class="mc-btn mc-btn-sm" type="button" data-i18n="common.close">Close</button>
+      </header>
+      <div id="alerts-tabs" class="mc-alerts-tabs" role="tablist" aria-labelledby="alerts-title">
+        <button id="btn-alerts-tab-channels" class="mc-tab is-active" type="button" role="tab" aria-selected="true" aria-controls="alerts-panel-channels">
+          <span data-i18n="alerts.channels">Channels</span> <span id="alerts-channel-count" class="mc-tab-badge" aria-hidden="true">0</span>
+        </button>
+        <button id="btn-alerts-tab-history" class="mc-tab" type="button" role="tab" aria-selected="false" aria-controls="alerts-panel-history" tabindex="-1">
+          <span data-i18n="alerts.history">Delivery Log</span> <span id="alerts-history-count" class="mc-tab-badge" aria-hidden="true">0</span>
+        </button>
+      </div>
+      <p id="alerts-status" class="mc-alerts-status" role="status"></p>
+      <section id="alerts-panel-channels" role="tabpanel" aria-labelledby="btn-alerts-tab-channels" tabindex="0">
+        <div id="alerts-channel-overview">
+          <div class="mc-alerts-toolbar">
+            <button id="btn-new-alert-channel" class="mc-btn mc-btn-primary mc-btn-sm" type="button" data-i18n="alerts.add">+ Add Channel</button>
+            <button id="btn-refresh-alerts" class="mc-btn mc-btn-sm" type="button" data-i18n="alerts.refresh">Refresh</button>
+          </div>
+          <ul id="alerts-channel-list" class="mc-alerts-list" role="list"></ul>
+          <p id="alerts-channel-empty" class="mc-alert-empty hidden" data-i18n="alerts.channels_empty" hidden>No channels yet. Add a channel to receive notifications.</p>
+        </div>
+        <form id="alerts-channel-form" class="mc-subpanel mc-alerts-form hidden" method="post" aria-labelledby="alerts-form-title" novalidate hidden>
+          <h3 id="alerts-form-title" class="mc-panel-title" data-i18n="alerts.new_title">Add Channel</h3>
+          <fieldset id="alerts-form-fields" class="mc-alert-form-fields">
+            <div class="mc-field">
+              <div class="mc-mode-switch mc-segment-group" role="group" aria-label="Channel type" data-i18n-aria="alerts.channel_type" data-alert-type-choice>
+                <button class="mc-mode-btn" type="button" value="discord" aria-pressed="true" data-i18n="alerts.type.discord">Discord Webhook</button>
+                <button class="mc-mode-btn" type="button" value="telegram" aria-pressed="false" data-i18n="alerts.type.telegram">Telegram Bot</button>
+                <button class="mc-mode-btn" type="button" value="webhook" aria-pressed="false" data-i18n="alerts.type.webhook">Custom Webhook</button>
+              </div>
+              <select id="alert-ch-type" hidden>
+                <option value="discord" selected data-i18n="alerts.type.discord">Discord Webhook</option>
+                <option value="telegram" data-i18n="alerts.type.telegram">Telegram Bot</option>
+                <option value="webhook" data-i18n="alerts.type.webhook">Custom Webhook</option>
+              </select>
+            </div>
+            <div class="mc-form-grid">
+              <label class="mc-field">
+                <span data-i18n="alerts.name">Channel name</span>
+                <input id="alert-ch-name" class="mc-input" type="text" maxlength="64" required>
+              </label>
+              <label class="mc-field">
+                <span data-i18n="alerts.lang">Delivery language</span>
+                <select id="alert-ch-lang" class="mc-select">
+                  <option value="en" lang="en" selected data-i18n="alerts.lang_en">English</option>
+                  <option value="zh-CN" lang="zh-CN" data-i18n="alerts.lang_zh">简体中文</option>
+                </select>
+              </label>
+              <label class="mc-field">
+                <span data-i18n="alerts.cooldown">Cooldown (seconds)</span>
+                <input id="alert-ch-cooldown" class="mc-input" type="number" min="0" max="3600" step="1" value="30" required>
+              </label>
+              <label class="mc-field mc-alert-option mc-alert-enabled">
+                <input id="alert-ch-enabled" class="mc-checkbox" type="checkbox" checked>
+                <span data-i18n="alerts.enabled">Enabled</span>
+              </label>
+            </div>
+            <div id="alert-ch-webhook-wrap" class="mc-alert-target-fields">
+              <label class="mc-field">
+                <span data-i18n="alerts.webhook_url">Webhook URL</span>
+                <input id="alert-ch-webhook" class="mc-input" type="password" autocomplete="new-password" inputmode="url" aria-describedby="alert-ch-webhook-hint" required>
+              </label>
+              <p id="alert-ch-webhook-hint" class="mc-form-note" data-i18n="alerts.webhook_hint">Enter the full webhook URL.</p>
+            </div>
+            <div id="alert-ch-telegram-wrap" class="mc-alert-target-fields hidden" hidden>
+              <label class="mc-field">
+                <span data-i18n="alerts.bot_token">Bot token</span>
+                <input id="alert-ch-bot-token" class="mc-input" type="password" autocomplete="new-password" aria-describedby="alert-ch-telegram-hint" disabled>
+              </label>
+              <p id="alert-ch-telegram-hint" class="mc-form-note" data-i18n="alerts.telegram_hint">Enter the token issued by BotFather.</p>
+              <div class="mc-form-grid">
+                <label class="mc-field">
+                  <span data-i18n="alerts.chat_id">Chat ID or @username</span>
+                  <input id="alert-ch-chat-id" class="mc-input" type="text" autocapitalize="off" spellcheck="false" disabled>
+                </label>
+                <label class="mc-field">
+                  <span data-i18n="alerts.thread_id">Thread ID (optional)</span>
+                  <input id="alert-ch-thread-id" class="mc-input" type="number" min="1" step="1" disabled>
+                </label>
+              </div>
+              <fieldset class="mc-alert-fieldset mc-alert-remote-box">
+                <legend data-i18n="alerts.remote_title">Telegram Remote Control (Opt-in)</legend>
+                <label class="mc-field mc-alert-option">
+                  <input id="alert-ch-remote-control" class="mc-checkbox" type="checkbox" disabled>
+                  <span data-i18n="alerts.remote_enable">Enable long-polling remote control for this bot</span>
+                </label>
+                <div id="alert-ch-allowed-chats-wrap" class="mc-field hidden" hidden>
+                  <label for="alert-ch-allowed-chats" data-i18n="alerts.allowed_chat_ids">Allowed Chat IDs</label>
+                  <textarea id="alert-ch-allowed-chats" class="mc-input" rows="2" placeholder="123456789" aria-describedby="alert-ch-remote-note" disabled></textarea>
+                </div>
+                <p id="alert-ch-remote-note" class="mc-form-note" data-i18n="alerts.remote_security_note">Fixed safe commands only: /status, /start, /stop, /relog, /claim. Enter numeric chat IDs separated by commas or new lines; free-form chat and shell commands are never accepted.</p>
+              </fieldset>
+            </div>
+            <fieldset class="mc-alert-fieldset">
+              <legend data-i18n="alerts.events">Events</legend>
+              <div id="alert-ch-events" class="mc-alert-events-grid"></div>
+              <div id="alert-ch-keywords-wrap" class="mc-field hidden" hidden>
+                <label for="alert-ch-keywords" data-i18n="alerts.keywords">Chat keywords</label>
+                <textarea id="alert-ch-keywords" class="mc-input" rows="2" aria-describedby="alert-ch-keywords-hint"></textarea>
+                <p id="alert-ch-keywords-hint" class="mc-form-note" data-i18n="alerts.keywords_hint">Separate entries with commas or new lines. Use /regex/ for regular expressions.</p>
+              </div>
+            </fieldset>
+            <fieldset class="mc-alert-fieldset">
+              <legend data-i18n="alerts.scope">Instance scope</legend>
+              <label class="mc-field mc-alert-option">
+                <input id="alert-ch-all-instances" class="mc-checkbox" type="checkbox" checked>
+                <span data-i18n="alerts.all_instances">All instances</span>
+              </label>
+              <div id="alert-ch-instances-list" class="mc-alert-instances-grid hidden" hidden></div>
+              <p id="alert-ch-instances-empty" class="mc-form-note hidden" data-i18n="alerts.instances_empty" hidden>No instances available to select.</p>
+            </fieldset>
+          </fieldset>
+          <footer class="mc-modal-footer">
+            <p id="alerts-form-error" class="mc-form-error" role="alert"></p>
+            <div class="mc-modal-actions">
+              <button id="btn-cancel-alert-form" class="mc-btn" type="button" data-i18n="common.cancel">Cancel</button>
+              <button id="btn-save-alert-channel" class="mc-btn mc-btn-primary" type="submit" data-i18n="common.save">Save</button>
+            </div>
+          </footer>
+        </form>
+      </section>
+      <section id="alerts-panel-history" class="hidden" role="tabpanel" aria-labelledby="btn-alerts-tab-history" tabindex="0" hidden>
+        <div class="mc-alerts-toolbar">
+          <button id="btn-refresh-alert-history" class="mc-btn mc-btn-sm" type="button" data-i18n="alerts.refresh">Refresh</button>
+        </div>
+        <ul id="alerts-history-list" class="mc-alerts-history-list" role="list"></ul>
+        <p id="alerts-history-empty" class="mc-alert-empty hidden" data-i18n="alerts.history_empty" hidden>No delivery attempts yet.</p>
+      </section>
+    </section>
+  </div>
+
+  <div id="quest-presets-modal" class="mc-modal-backdrop hidden" hidden>
+    <section class="mc-modal mc-modal-qpresets" role="dialog" aria-modal="true" aria-labelledby="quest-presets-title">
+      <header class="mc-qpreset-topbar">
+        <div class="mc-qpreset-heading">
+          <h2 id="quest-presets-title" class="mc-panel-title" data-i18n="qpreset.title">Quest Choice Presets</h2>
+          <span id="qpreset-instance-badge" class="mc-badge is-muted"></span>
+        </div>
+        <div class="mc-qpreset-management">
+          <select id="qpreset-select" class="mc-select mc-qpreset-select" aria-label="Choice Preset" data-i18n-aria="qpreset.bar_label" disabled>
+            <option value="" data-i18n="qpreset.choose_preset">Select a preset</option>
+          </select>
+          <button id="btn-new-quest-preset" class="mc-btn mc-btn-primary mc-btn-sm" type="button" data-i18n="qpreset.new">+ New</button>
+          <button id="btn-duplicate-qpreset" class="mc-btn mc-btn-sm" type="button" data-i18n="qpreset.duplicate">Duplicate</button>
+          <button id="btn-toggle-settings-qpreset" class="mc-btn mc-btn-sm" type="button" aria-expanded="false" aria-controls="qpreset-settings-drawer" data-i18n="qpreset.settings">Settings</button>
+          <button id="btn-bind-qpreset" class="mc-btn mc-btn-sm" type="button" data-i18n="qpreset.bind">Bind to Account</button>
+          <button id="btn-capture-qpreset" class="mc-btn mc-btn-sm" type="button" data-i18n="qpreset.capture">Capture Current Choices</button>
+          <button id="btn-toggle-import-qpreset" class="mc-btn mc-btn-sm" type="button" aria-expanded="false" aria-controls="qpreset-transfer-drawer" data-i18n="qpreset.transfer">Import / Export</button>
+        </div>
+        <div class="mc-qpreset-status">
+          <div class="mc-qpreset-view-tabs" role="tablist" aria-label="Preset view" data-i18n-aria="qpreset.view_mode">
+            <button id="btn-qpreset-view-map" class="mc-btn mc-btn-sm is-active" type="button" role="tab" aria-selected="true" aria-controls="qpreset-panel-map" data-i18n="qpreset.view_map">2D Map</button>
+            <button id="btn-qpreset-view-list" class="mc-btn mc-btn-sm" type="button" role="tab" aria-selected="false" aria-controls="qpreset-panel-list" data-i18n="qpreset.view_list" tabindex="-1">List</button>
+          </div>
+          <div class="mc-qpreset-summary" role="status">
+            <span id="qpreset-stat-bound" class="mc-badge is-emerald" hidden></span>
+            <span id="qpreset-stat-conflicts" class="mc-badge is-redstone" hidden></span>
+          </div>
+        </div>
+        <button id="btn-close-quest-presets" class="mc-btn mc-btn-sm" type="button" data-i18n="common.close">Close</button>
+      </header>
+      <div class="mc-qpreset-workspace">
+        <section id="qpreset-settings-drawer" class="mc-qpreset-drawer" aria-labelledby="btn-toggle-settings-qpreset" hidden>
+          <form id="qpreset-form" class="mc-qpreset-panel" hidden>
+            <label class="mc-field">
+              <span data-i18n="qpreset.name">Preset name</span>
+              <input id="qpreset-name" class="mc-input" type="text" maxlength="64" required>
+            </label>
+            <label class="mc-field">
+              <span data-i18n="qpreset.policy">When no choice is saved</span>
+              <select id="qpreset-policy" class="mc-select">
+                <option value="skip" data-i18n="qpreset.policy_skip">Skip</option>
+                <option value="rule" data-i18n="qpreset.policy_rule">Smart Rules</option>
+                <option value="first" data-i18n="qpreset.policy_first">First Choice</option>
+              </select>
+            </label>
+            <label id="qpreset-rules-wrap" class="mc-field" hidden>
+              <span data-i18n="qpreset.rules">Rules</span>
+              <textarea id="qpreset-rules" class="mc-input" rows="3" spellcheck="false" aria-describedby="qpreset-rules-hint"></textarea>
+              <small id="qpreset-rules-hint" class="mc-form-note" data-i18n="qpreset.rules_hint">One keyword or /regex/ per line. The first matching rule wins.</small>
+            </label>
+            <div class="mc-qpreset-actions">
+              <button id="btn-save-qpreset" class="mc-btn mc-btn-primary mc-btn-sm" type="submit" data-i18n="common.save">Save</button>
+              <button id="btn-delete-qpreset" class="mc-btn mc-btn-danger mc-btn-sm" type="button" data-i18n="common.delete">Delete</button>
+            </div>
+            <p id="qpreset-form-error" class="mc-form-error" role="status"></p>
+          </form>
+        </section>
+        <section id="qpreset-transfer-drawer" class="mc-qpreset-drawer" aria-labelledby="btn-toggle-import-qpreset" hidden>
+          <button id="btn-export-qpreset" class="mc-btn mc-btn-sm" type="button" data-i18n="qpreset.export">Export JSON</button>
+          <form id="qpreset-import-panel" class="mc-qpreset-panel">
+            <label class="mc-field">
+              <span data-i18n="qpreset.import_file">Choose a JSON file</span>
+              <input id="qpreset-import-file" class="mc-input" type="file" accept=".json,application/json">
+            </label>
+            <label class="mc-field">
+              <span data-i18n="qpreset.import_text">Or paste JSON</span>
+              <textarea id="qpreset-import-text" class="mc-input" rows="3" spellcheck="false"></textarea>
+            </label>
+            <label class="mc-qpreset-check">
+              <input id="qpreset-import-merge" class="mc-checkbox" type="checkbox" disabled>
+              <span data-i18n="qpreset.import_merge">Merge into selected preset</span>
+            </label>
+            <p id="qpreset-import-error" class="mc-form-error" role="alert"></p>
+            <div class="mc-qpreset-actions">
+              <button id="btn-cancel-import-qpreset" class="mc-btn mc-btn-sm" type="button" data-i18n="common.cancel">Cancel</button>
+              <button id="btn-submit-import-qpreset" class="mc-btn mc-btn-primary mc-btn-sm" type="submit" data-i18n="qpreset.import">Import</button>
+            </div>
+          </form>
+        </section>
+        <section id="qpreset-panel-map" class="mc-qpreset-map" role="tabpanel" aria-labelledby="btn-qpreset-view-map">
+          <aside class="mc-qpreset-chapters-rail">
+            <label class="mc-qpreset-check">
+              <input id="qpreset-hide-empty-chapters" class="mc-checkbox" type="checkbox" checked>
+              <span data-i18n="qpreset.hide_empty_chapters">Hide non-choice chapters</span>
+            </label>
+            <nav id="qpreset-map-chapters" class="mc-qpreset-chapters" aria-label="Quest chapters" data-i18n-aria="quest.2d_chapters_aria"></nav>
+          </aside>
+          <div class="mc-qpreset-stage-wrap">
+            <div class="mc-qpreset-map-hud">
+              <div class="mc-qpreset-legend" role="group" aria-label="Choice node legend" data-i18n-aria="qpreset.legend">
+                <span class="is-choice-unbound" data-i18n="qpreset.state_unbound">Unbound</span>
+                <span class="is-choice-bound" data-i18n="qpreset.state_bound">Bound</span>
+                <span class="is-choice-partial" data-i18n="qpreset.state_partial">Partial</span>
+                <span class="is-choice-rule" data-i18n="qpreset.state_rule">Rule</span>
+                <span class="is-choice-conflict" data-i18n="qpreset.state_conflict">Conflict</span>
+              </div>
+              <label class="mc-qpreset-check">
+                <input id="qpreset-dim-bound" class="mc-checkbox" type="checkbox">
+                <span data-i18n="qpreset.dim_bound">Highlight unbound only</span>
+              </label>
+              <button id="btn-qpreset-next-unbound" class="mc-btn mc-btn-gold mc-btn-sm" type="button" aria-keyshortcuts="N" data-i18n="qpreset.next_unbound" disabled>Next Unbound (N)</button>
+              <div class="mc-q2d-zoom mc-qpreset-zoom" role="group" aria-label="Canvas zoom" data-i18n-aria="quest.2d_zoom_aria">
+                <button id="btn-qpreset-zoom-out" class="mc-btn mc-btn-sm mc-btn-icon" type="button" aria-label="Zoom out" data-i18n-aria="quest.zoom_out" disabled>−</button>
+                <button id="btn-qpreset-zoom-reset" class="mc-btn mc-btn-sm" type="button" aria-label="Reset zoom to 100%" data-i18n-aria="quest.2d_zoom_reset_aria" disabled>100%</button>
+                <button id="btn-qpreset-zoom-in" class="mc-btn mc-btn-sm mc-btn-icon" type="button" aria-label="Zoom in" data-i18n-aria="quest.zoom_in" disabled>+</button>
+                <button id="btn-qpreset-fit" class="mc-btn mc-btn-sm" type="button" data-i18n="quest.fit" disabled>Fit View</button>
+              </div>
+            </div>
+            <div id="qpreset-stage" class="mc-q2d-stage" tabindex="0" role="region" aria-label="Quest graph — drag or use arrow keys to pan, scroll to zoom" data-i18n-aria="quest.2d_stage_aria">
+              <div id="qpreset-viewport" class="mc-q2d-viewport">
+                <svg id="qpreset-edges" class="mc-q2d-edges" aria-hidden="true"></svg>
+                <div id="qpreset-nodes"></div>
+              </div>
+              <p id="qpreset-map-empty" class="mc-q2d-empty" role="status"></p>
+            </div>
+            <section id="qpreset-popover" class="mc-qpreset-popover" role="dialog" aria-labelledby="qpreset-popover-title" hidden>
+              <header class="mc-qpreset-popover-header">
+                <h3 id="qpreset-popover-title"></h3>
+                <span id="qpreset-popover-status" class="mc-badge"></span>
+                <button id="btn-close-qpreset-popover" class="mc-btn mc-btn-sm mc-btn-icon" type="button" aria-label="Close" data-i18n-aria="common.close">×</button>
+              </header>
+              <div id="qpreset-popover-body"></div>
+            </section>
+          </div>
+        </section>
+        <section id="qpreset-panel-list" class="mc-qpreset-list-panel" role="tabpanel" aria-labelledby="btn-qpreset-view-list" hidden>
+          <div class="mc-qpreset-filters">
+            <select id="qpreset-chapter" class="mc-select" aria-label="Quest chapters" data-i18n-aria="quest.2d_chapters_aria">
+              <option value="" data-i18n="quest.all_chapters">All Chapters</option>
+            </select>
+            <input id="qpreset-search" class="mc-input" type="search" aria-label="Search quests or items" placeholder="Search quests or items" data-i18n-aria="qpreset.search" data-i18n-placeholder="qpreset.search">
+            <label class="mc-qpreset-check">
+              <input id="qpreset-only-unbound" class="mc-checkbox" type="checkbox">
+              <span data-i18n="qpreset.only_unbound">Unbound only</span>
+            </label>
+          </div>
+          <p id="qpreset-catalog-notice" class="mc-qpreset-notice" role="status"></p>
+          <div id="qpreset-catalog-list" class="mc-qpreset-catalog"></div>
+        </section>
+      </div>
+    </section>
+  </div>
+
+  <div id="ops-modal" class="mc-modal-backdrop hidden" hidden>
+    <section class="mc-modal mc-modal-ops" role="dialog" aria-modal="true" aria-labelledby="ops-title">
+      <header class="mc-panel-header">
+        <h2 id="ops-title" class="mc-panel-title" data-i18n="ops.title">Backup &amp; Audit</h2>
+        <button id="btn-close-ops" class="mc-btn mc-btn-sm" type="button" data-i18n="common.close">Close</button>
+      </header>
+      <div id="ops-tabs" class="mc-alerts-tabs" role="tablist" aria-labelledby="ops-title">
+        <button id="btn-ops-tab-backup" class="mc-tab is-active" type="button" role="tab" aria-selected="true" aria-controls="ops-panel-backup">
+          <span data-i18n="ops.tab_backup">Backup &amp; Restore</span>
+        </button>
+        <button id="btn-ops-tab-audit" class="mc-tab" type="button" role="tab" aria-selected="false" aria-controls="ops-panel-audit" tabindex="-1">
+          <span data-i18n="ops.tab_audit">Audit Log</span> <span id="ops-audit-count" class="mc-tab-badge" aria-hidden="true">0</span>
+        </button>
+      </div>
+      <p id="ops-status" class="mc-alerts-status" role="status"></p>
+      <section id="ops-panel-backup" class="mc-ops-panel" role="tabpanel" aria-labelledby="btn-ops-tab-backup" tabindex="0">
+        <div class="mc-subpanel mc-ops-card">
+          <h3 class="mc-panel-title" data-i18n="ops.export_title">Export Portable Backup</h3>
+          <p class="mc-form-note" data-i18n="ops.export_desc">Exports instances, AFK configs, vending rules, quest choice presets, and notification channels. Web console login credentials are never included.</p>
+          <label class="mc-field mc-alert-option">
+            <input id="ops-export-secrets" class="mc-checkbox" type="checkbox">
+            <span data-i18n="ops.export_secrets">Include encrypted secrets (account passwords &amp; bot/webhook tokens)</span>
+          </label>
+          <div id="ops-export-passphrase-wrap" class="mc-field hidden" hidden>
+            <label for="ops-export-passphrase" data-i18n="ops.passphrase_label">Encryption Passphrase (min 8 chars)</label>
+            <input id="ops-export-passphrase" class="mc-input" type="password" minlength="8" autocomplete="new-password" aria-describedby="ops-export-passphrase-note" disabled>
+            <p id="ops-export-passphrase-note" class="mc-form-note" data-i18n="ops.passphrase_note">Encrypted with PBKDF2-SHA256 + AES-256-GCM. Zero plaintext secrets are stored in the file.</p>
+          </div>
+          <div class="mc-ops-actions">
+            <button id="btn-ops-export" class="mc-btn mc-btn-primary mc-btn-sm" type="button" data-i18n="ops.export_btn">Export Backup JSON</button>
+          </div>
+        </div>
+        <form id="ops-import-form" class="mc-subpanel mc-ops-card" method="post" novalidate>
+          <h3 class="mc-panel-title" data-i18n="ops.import_title">Restore Backup</h3>
+          <label class="mc-field">
+            <span data-i18n="ops.import_file">Choose a backup JSON file</span>
+            <input id="ops-import-file" class="mc-input" type="file" accept=".json,application/json">
+          </label>
+          <label class="mc-field">
+            <span data-i18n="ops.import_text">Or paste backup JSON</span>
+            <textarea id="ops-import-text" class="mc-input" rows="4" spellcheck="false"></textarea>
+          </label>
+          <div class="mc-form-grid">
+            <label class="mc-field">
+              <span data-i18n="ops.import_passphrase">Passphrase (if secrets encrypted)</span>
+              <input id="ops-import-passphrase" class="mc-input" type="password" autocomplete="off">
+            </label>
+            <label class="mc-field mc-alert-option mc-alert-enabled">
+              <input id="ops-import-merge" class="mc-checkbox" type="checkbox" checked>
+              <span data-i18n="ops.import_merge">Merge with existing configuration</span>
+            </label>
+          </div>
+          <p id="ops-import-error" class="mc-form-error" role="alert"></p>
+          <div class="mc-ops-actions">
+            <button id="btn-ops-import" class="mc-btn mc-btn-gold mc-btn-sm" type="submit" data-i18n="ops.import_btn">Restore Backup</button>
+          </div>
+        </form>
+      </section>
+      <section id="ops-panel-audit" class="mc-ops-panel hidden" role="tabpanel" aria-labelledby="btn-ops-tab-audit" tabindex="0" hidden>
+        <div class="mc-ops-audit-filters">
+          <select id="ops-audit-action" class="mc-select" aria-label="Filter by action" data-i18n-aria="ops.audit_filter_action">
+            <option value="" data-i18n="ops.audit_all_actions">All actions</option>
+            <option value="auth" data-i18n="ops.audit_cat_auth">Auth</option>
+            <option value="instance" data-i18n="ops.audit_cat_instance">Instances</option>
+            <option value="quest" data-i18n="ops.audit_cat_quest">Quests</option>
+            <option value="vending" data-i18n="ops.audit_cat_vending">Vending</option>
+            <option value="container" data-i18n="ops.audit_cat_container">Container</option>
+            <option value="backup" data-i18n="ops.audit_cat_backup">Backup</option>
+            <option value="telegram" data-i18n="ops.audit_cat_telegram">Telegram Bot</option>
+          </select>
+          <select id="ops-audit-instance" class="mc-select" aria-label="Filter by instance" data-i18n-aria="ops.audit_filter_instance">
+            <option value="" data-i18n="ops.audit_all_instances">All instances</option>
+          </select>
+          <button id="btn-ops-audit-refresh" class="mc-btn mc-btn-sm" type="button" data-i18n="alerts.refresh">Refresh</button>
+        </div>
+        <ul id="ops-audit-list" class="mc-audit-list" role="list"></ul>
+        <p id="ops-audit-empty" class="mc-alert-empty hidden" data-i18n="ops.audit_empty" hidden>No audit entries recorded yet.</p>
+      </section>
+    </section>
+  </div>
+
+  <div id="mc-tooltip" class="mc-tooltip hidden" role="tooltip"></div>
+  <div id="toast-stack" class="mc-toast-stack" aria-live="polite"></div>
+</body>
+</html>
