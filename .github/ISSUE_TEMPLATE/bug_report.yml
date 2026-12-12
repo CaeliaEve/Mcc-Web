@@ -1,0 +1,65 @@
+name: Bug Report
+description: Report a reproducible bug in the protocol engine, Web console, notifications, or packaging.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Security Notice:** Do **not** include panel passwords, instance PINs, OAuth/Yggdrasil tokens, Discord/Telegram bot secrets, private server IPs, or unredacted runtime files. For security vulnerabilities, use [Private Vulnerability Reporting](https://github.com/CaeliaEve/Mcc-Web/security/advisories/new).
+
+  - type: input
+    id: version
+    attributes:
+      label: MCC-web Version / Commit
+      description: Version badge shown in the console or image tag / git commit SHA.
+      placeholder: "v0.5.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: Deployment Method
+      options:
+        - Docker Compose / GHCR image
+        - Linux systemd + Nginx
+        - Local Python virtualenv
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: OS, Python / Browser, and GTNH Modpack Version
+      placeholder: "Debian 12, Python 3.12, Chrome 131, GTNH 2.7.x"
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      description: Minimal steps needed to trigger the issue.
+      placeholder: |
+        1. Start instance in GTNH Interactive mode...
+        2. Open Quests 2D workbench...
+        3. Observe...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs. Actual Behavior
+      description: What should have happened, and what happened instead?
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Sanitized Logs / Traceback
+      description: Relevant console or container logs with all IPs, usernames, and tokens redacted.
+      render: text

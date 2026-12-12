@@ -1,0 +1,26 @@
+name: Feature Request
+description: Propose a focused capability or ergonomic improvement for MCC-web.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / Use Case
+      description: What workflow pain point or operational gap are you solving?
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed Solution
+      description: Describe the expected protocol, API, or UI behavior concisely.
+    validations:
+      required: true
+
+  - type: textarea
+    id: constraints
+    attributes:
+      label: Compatibility & Security Considerations
+      description: Note any Minecraft 1.7.10 / GTNH mod constraints, memory impact, or security implications.

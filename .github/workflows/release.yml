@@ -1,0 +1,75 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  github-release:
+    name: Publish GitHub Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract matching section from CHANGELOG.md
+        id: changelog
+        shell: bash
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import re
+
+          tag = os.environ["TAG_NAME"]
+          version = tag[1:] if tag.startswith("v") else tag
+          changelog_path = pathlib.Path("CHANGELOG.md")
+          notes = ""
+
+          if changelog_path.is_file():
+              text = changelog_path.read_text(encoding="utf-8")
+              header_re = re.compile(rf"^## \[{re.escape(version)}\](?:\s*-.*)?$", re.MULTILINE)
+              match = header_re.search(text)
+              if match:
+                  rest = text[match.end():]
+                  stop_re = re.compile(r"^(?:## \[|\[[^\]]+\]:\s+https?://)", re.MULTILINE)
+                  stop = stop_re.search(rest)
+                  notes = (rest[:stop.start()] if stop else rest).strip()
+
+          out_path = pathlib.Path(os.environ["GITHUB_OUTPUT"])
+          if notes:
+              pathlib.Path("release_notes.md").write_text(notes + "\n", encoding="utf-8")
+              with out_path.open("a", encoding="utf-8") as fh:
+                  fh.write("has_notes=true\n")
+          else:
+              with out_path.open("a", encoding="utf-8") as fh:
+                  fh.write("has_notes=false\n")
+          PY
+
+      - name: Create or update GitHub Release (from CHANGELOG.md)
+        if: steps.changelog.outputs.has_notes == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          name: MCC-web ${{ github.ref_name }}
+          body_path: release_notes.md
+          generate_release_notes: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
+
+      - name: Create or update GitHub Release (fallback auto-generated notes)
+        if: steps.changelog.outputs.has_notes != 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          name: MCC-web ${{ github.ref_name }}
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}

@@ -1,0 +1,5 @@
+aiohttp>=3.9
+cryptography>=42.0
+
+# Optional development and test dependency: pytest>=8.0 (install .[dev])
+# Optional SSH deployment dependency: paramiko>=3.0 (install .[deploy])
