@@ -27,6 +27,22 @@
     padding: 8px;
   }
 
+  .mc-main {
+    grid-column: 2;
+  }
+
+  #workspace-tabs {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    overflow-x: visible;
+  }
+
+  #workspace-tabs > .mc-tab {
+    padding: 4px 8px;
+    font-size: 12px;
+    gap: 4px;
+  }
+
   .mc-tablet-rail-bar {
     display: flex;
     justify-content: center;
@@ -63,9 +79,10 @@
   }
 
   body:not(.is-tablet-rail-expanded) #btn-add-instance {
-    width: 44px;
-    min-height: 36px;
-    padding: 4px;
+    width: 100%;
+    min-height: 34px;
+    padding: 4px 2px;
+    font-size: 11px;
     overflow: hidden;
     white-space: nowrap;
   }
@@ -81,15 +98,27 @@
   }
 
   body:not(.is-tablet-rail-expanded) #instance-roster-list .mc-roster-select {
+    position: relative;
     flex: 0 0 auto;
+    width: 44px;
+    height: 44px;
     justify-content: center;
     padding: 2px;
   }
 
   body:not(.is-tablet-rail-expanded) #instance-roster-list .mc-roster-info,
   body:not(.is-tablet-rail-expanded) #instance-roster-list .mc-roster-meta,
-  body:not(.is-tablet-rail-expanded) #instance-roster-list .mc-roster-actions {
+  body:not(.is-tablet-rail-expanded) #instance-roster-list .mc-roster-actions,
+  body:not(.is-tablet-rail-expanded) #instance-roster-list .mc-badge {
     display: none;
+  }
+
+  body:not(.is-tablet-rail-expanded) #instance-roster-list .mc-lamp {
+    position: absolute;
+    right: 2px;
+    bottom: 2px;
+    width: 9px;
+    height: 9px;
   }
 
   body:not(.is-tablet-rail-expanded) #instance-roster-list .mc-avatar {
@@ -199,6 +228,15 @@
     justify-content: flex-end;
     padding: 3px 4px;
     border-bottom: 1px solid var(--mc-edge);
+  }
+
+  .mc-main:not(:has(#view-terminal:not(.hidden))) #workspace-tabs {
+    display: none;
+  }
+
+  .mc-toast-stack {
+    top: calc(54px + env(safe-area-inset-top));
+    right: 8px;
   }
 
   .mc-mobile-quests-switch {
@@ -608,6 +646,7 @@
   .mc-topbar .mc-brand > span,
   #top-active-server,
   #top-active-dim,
+  #top-status-badge,
   #btn-top-ping,
   .mc-topbar .mc-hud-actions {
     display: none;
@@ -659,6 +698,10 @@
   .mc-hotbar-slot {
     flex: 0 0 auto;
     min-height: 38px;
+  }
+
+  .mc-vm-filter-bar .mc-input {
+    flex: 1 1 100%;
   }
 }
 

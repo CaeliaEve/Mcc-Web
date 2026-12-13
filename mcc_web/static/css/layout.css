@@ -127,6 +127,10 @@
   border-bottom: 2px solid var(--mc-edge);
 }
 
+.mc-main:not(:has(#view-terminal:not(.hidden))) #workspace-tabs > .mc-hud-actions {
+  display: none;
+}
+
 .mc-tab {
   display: inline-flex;
   flex: 0 0 auto;
@@ -315,7 +319,8 @@ html[data-theme="classic"] .mc-view-notice {
   flex: 1 1 7rem;
   min-width: 0;
   color: var(--mc-text-secondary);
-  overflow-wrap: anywhere;
+  font-size: 12px;
+  overflow-wrap: break-word;
 }
 
 .mc-roster-meta :where(b, strong) {
@@ -538,8 +543,8 @@ html[data-theme="classic"] .mc-view-notice {
 .mc-telemetry-pill.is-hp .mc-telemetry-label { color: #ff7b7b; }
 .mc-telemetry-pill.is-food .mc-telemetry-label { color: #e8b058; }
 
-html[data-theme="classic"] .mc-telemetry-pill.is-hp .mc-telemetry-label { color: #7a1212; }
-html[data-theme="classic"] .mc-telemetry-pill.is-food .mc-telemetry-label { color: #634008; }
+html[data-theme="classic"] .mc-telemetry-pill.is-hp .mc-telemetry-label { color: #780e0e; }
+html[data-theme="classic"] .mc-telemetry-pill.is-food .mc-telemetry-label { color: #543000; }
 
 .mc-telemetry-meter {
   position: relative;

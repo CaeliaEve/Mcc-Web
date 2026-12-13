@@ -530,7 +530,9 @@ export function renderQuests2D(view, data) {
   for (const action of ['claim-all', 'claim-all-drop']) {
     setBlocked(view.root.querySelector(`[data-action="${action}"]`), !chapter);
   }
-  for (const control of view.root.querySelectorAll('.mc-q2d-zoom button')) control.disabled = !canvas.bounds;
+  for (const control of view.root.querySelectorAll('.mc-q2d-zoom button:not([data-action="toggle-inspector"])')) {
+    control.disabled = !canvas.bounds;
+  }
 }
 
 export function changeQuestChapter2D(view, chapter, jump = null) {

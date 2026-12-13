@@ -217,13 +217,20 @@ body {
 }
 
 .mc-select {
+  -webkit-appearance: none;
   appearance: none;
   padding-inline-end: 28px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   background-image:
     conic-gradient(from 315deg at 50% 78%, var(--mc-well-text) 90deg, transparent 0);
   background-position: right 9px center;
   background-size: 10px 8px;
   background-repeat: no-repeat;
+}
+
+.mc-select::picker-icon {
+  display: none;
 }
 
 .mc-select option {

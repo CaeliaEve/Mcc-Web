@@ -94,13 +94,14 @@ export function initGtnhViews(app = typeof window !== 'undefined' ? window.GtnhA
     fit: fitCanvas,
     'next-claimable': jumpNextClaimable2D,
     'cycle-sheet': cycleQuestSheetSnap,
-    'toggle-inspector': (view) => {
+    'toggle-inspector': (view, _, control) => {
       const shell = view.parts['inspector-shell'];
       if (!shell) return;
       if (typeof window !== 'undefined' && window.innerWidth < 768) {
         cycleQuestSheetSnap(view);
       } else {
-        shell.classList.toggle('is-tablet-open');
+        const opened = shell.classList.toggle('is-tablet-open');
+        control?.setAttribute('aria-expanded', String(opened));
       }
     },
   }, { apiKey: 'quests' });
