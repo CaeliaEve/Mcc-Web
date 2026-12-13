@@ -36,6 +36,7 @@
         <button id="btn-mode-gtnh" class="mc-mode-btn" type="button" data-mode="gtnh_interactive" data-i18n="mode.gtnh">GTNH Interactive</button>
       </div>
       <div class="mc-hud-actions">
+        <span id="top-role-badge" class="mc-badge hidden" hidden></span>
         <button id="btn-lang-toggle" class="mc-btn mc-btn-sm" type="button" data-i18n="lang.switch_label">EN ⇄ 中文</button>
         <button id="btn-theme-toggle" class="mc-btn mc-btn-sm mc-theme-btn" type="button">Dark ⇄ Classic</button>
         <button id="btn-toggle-voice" class="mc-btn mc-btn-sm" type="button" data-i18n="voice.off">Voice: Off</button>
@@ -96,7 +97,7 @@
           <div class="mc-sidebar-about-meta">
             <img class="mc-pixel-art" src="/static/logo.svg" width="16" height="16" alt="">
             <strong>MCC-web</strong>
-            <span class="mc-badge">v0.6.0</span>
+            <span class="mc-badge">v0.7.0</span>
           </div>
           <div class="mc-sidebar-about-actions">
             <button id="btn-open-waypoints" class="mc-btn mc-btn-sm" type="button" aria-haspopup="dialog" aria-controls="waypoints-modal" data-i18n="sidebar.waypoints" disabled>Waypoints</button>
@@ -453,12 +454,28 @@
         <button id="btn-close-auth" class="mc-btn mc-btn-sm hidden" type="button" data-i18n="common.close" hidden>Close</button>
       </header>
       <form id="auth-form" method="post">
-        <div class="mc-field">
-          <label for="password-input" data-i18n="auth.password">Console Password</label>
-          <input id="password-input" class="mc-input" type="password" name="password" autocomplete="current-password" aria-describedby="auth-error" required>
+        <div id="auth-credentials-step">
+          <div class="mc-field">
+            <label for="auth-username" data-i18n="auth.username">Username (optional)</label>
+            <input id="auth-username" class="mc-input" type="text" name="username" placeholder="admin (default)" data-i18n-placeholder="auth.username_placeholder" autocomplete="username">
+          </div>
+          <div class="mc-field">
+            <label for="password-input" data-i18n="auth.password">Console Password</label>
+            <input id="password-input" class="mc-input" type="password" name="password" autocomplete="current-password" aria-describedby="auth-error" required>
+          </div>
+        </div>
+        <div id="auth-totp-step" class="hidden" hidden>
+          <p id="auth-totp-hint" class="mc-form-note" data-i18n="auth.totp_hint">Enter your 6-digit authenticator code or an 8-character recovery code.</p>
+          <div class="mc-field">
+            <label for="auth-totp-input" data-i18n="auth.totp_label">2FA / Recovery Code</label>
+            <input id="auth-totp-input" class="mc-input" type="text" inputmode="numeric" autocomplete="one-time-code" placeholder="123456" data-i18n-placeholder="auth.totp_placeholder" disabled>
+          </div>
         </div>
         <p id="auth-error" class="mc-form-error" role="alert"></p>
-        <button id="btn-login" class="mc-btn mc-btn-primary" type="submit" data-i18n="auth.submit">Sign In</button>
+        <div class="mc-modal-actions">
+          <button id="btn-auth-totp-back" class="mc-btn hidden" type="button" data-i18n="auth.totp_back" hidden>Back</button>
+          <button id="btn-login" class="mc-btn mc-btn-primary" type="submit" data-i18n="auth.submit">Sign In</button>
+        </div>
       </form>
     </section>
   </div>
@@ -520,6 +537,12 @@
             </div>
             <div id="add-inst-ping-result" class="mc-ping-inline hidden" role="status" hidden></div>
             <p id="add-inst-host-hint" class="mc-form-note" data-i18n="inst.host_hint">Supports host:port and IPv6. Use [address]:port for IPv6 with port.</p>
+            <div id="add-inst-proxy-wrap" class="mc-field hidden" hidden>
+              <label for="add-inst-proxy-alias" data-i18n="inst.proxy_alias">Egress Proxy Alias (Host Pool)</label>
+              <select id="add-inst-proxy-alias" class="mc-select" name="proxy_alias">
+                <option value="" data-i18n="inst.proxy_default">Default (Global / Direct)</option>
+              </select>
+            </div>
           </section>
 
           <section class="mc-subpanel mc-form-section" aria-labelledby="add-inst-account-title">
@@ -644,6 +667,12 @@
             </div>
             <div id="edit-inst-ping-result" class="mc-ping-inline hidden" role="status" hidden></div>
             <p class="mc-form-note" data-i18n="inst.host_hint">Supports host:port and IPv6. Use [address]:port for IPv6 with port.</p>
+            <div id="edit-inst-proxy-wrap" class="mc-field hidden" hidden>
+              <label for="edit-inst-proxy-alias" data-i18n="inst.proxy_alias">Egress Proxy Alias (Host Pool)</label>
+              <select id="edit-inst-proxy-alias" class="mc-select" name="proxy_alias">
+                <option value="" data-i18n="inst.proxy_default">Default (Global / Direct)</option>
+              </select>
+            </div>
           </section>
 
           <section class="mc-subpanel mc-form-section" aria-labelledby="edit-inst-account-title">
@@ -770,7 +799,7 @@
           <div class="mc-about-summary">
             <div class="mc-about-title-row">
               <h2 id="about-title" class="mc-about-title">MCC-web</h2>
-              <span class="mc-about-tag">v0.6.0</span>
+              <span class="mc-about-tag">v0.7.0</span>
               <span class="mc-about-tag is-license">GPL-3.0</span>
             </div>
             <p class="mc-about-desc" data-i18n="about.desc">Lightweight pure-Python headless client &amp; Web console for Minecraft 1.7.10 Forge / GTNH</p>
@@ -1109,6 +1138,12 @@
         <button id="btn-ops-tab-audit" class="mc-tab" type="button" role="tab" aria-selected="false" aria-controls="ops-panel-audit" tabindex="-1">
           <span data-i18n="ops.tab_audit">Audit Log</span> <span id="ops-audit-count" class="mc-tab-badge" aria-hidden="true">0</span>
         </button>
+        <button id="btn-ops-tab-security" class="mc-tab" type="button" role="tab" aria-selected="false" aria-controls="ops-panel-security" tabindex="-1">
+          <span data-i18n="ops.tab_security">2FA Security</span>
+        </button>
+        <button id="btn-ops-tab-users" class="mc-tab" type="button" role="tab" aria-selected="false" aria-controls="ops-panel-users" tabindex="-1">
+          <span data-i18n="ops.tab_users">Team &amp; Roles</span> <span id="ops-users-count" class="mc-tab-badge" aria-hidden="true">0</span>
+        </button>
       </div>
       <p id="ops-status" class="mc-alerts-status" role="status"></p>
       <section id="ops-panel-backup" class="mc-ops-panel" role="tabpanel" aria-labelledby="btn-ops-tab-backup" tabindex="0">
@@ -1175,6 +1210,89 @@
         </div>
         <ul id="ops-audit-list" class="mc-audit-list" role="list"></ul>
         <p id="ops-audit-empty" class="mc-alert-empty hidden" data-i18n="ops.audit_empty" hidden>No audit entries recorded yet.</p>
+      </section>
+      <section id="ops-panel-security" class="mc-ops-panel hidden" role="tabpanel" aria-labelledby="btn-ops-tab-security" tabindex="0" hidden>
+        <div class="mc-subpanel mc-ops-card">
+          <div class="mc-panel-header">
+            <h3 class="mc-panel-title" data-i18n="sec.totp_title">Two-Factor Authentication (TOTP)</h3>
+            <span id="ops-totp-badge" class="mc-badge is-muted" data-i18n="sec.totp_disabled">Disabled</span>
+          </div>
+          <p id="ops-totp-desc" class="mc-form-note" data-i18n="sec.totp_desc">Protect this account with RFC 6238 TOTP (Google Authenticator, Authy, 1Password) plus 8 one-time recovery codes.</p>
+          <div id="ops-totp-start-wrap" class="mc-ops-actions">
+            <button id="btn-ops-totp-setup" class="mc-btn mc-btn-primary mc-btn-sm" type="button" data-i18n="sec.totp_setup_btn">Set Up 2FA</button>
+          </div>
+          <form id="ops-totp-enable-form" class="mc-ops-card hidden" method="post" hidden>
+            <div id="ops-totp-qr" class="mc-totp-qr"></div>
+            <div class="mc-field">
+              <span data-i18n="sec.totp_secret">Manual Secret Key</span>
+              <code id="ops-totp-secret" class="mc-wp-seed-val">—</code>
+            </div>
+            <div class="mc-form-grid">
+              <label class="mc-field">
+                <span data-i18n="sec.totp_password">Current Password</span>
+                <input id="ops-totp-enable-password" class="mc-input" type="password" autocomplete="current-password" required>
+              </label>
+              <label class="mc-field">
+                <span data-i18n="sec.totp_code">6-Digit Code</span>
+                <input id="ops-totp-enable-code" class="mc-input" type="text" inputmode="numeric" maxlength="10" placeholder="123456" autocomplete="one-time-code" required>
+              </label>
+            </div>
+            <div class="mc-ops-actions">
+              <button id="btn-ops-totp-enable" class="mc-btn mc-btn-primary mc-btn-sm" type="submit" data-i18n="sec.totp_confirm_btn">Verify &amp; Enable 2FA</button>
+            </div>
+          </form>
+          <div id="ops-totp-recovery-box" class="mc-banner hidden" hidden>
+            <strong data-i18n="sec.recovery_title">Save these 8 one-time recovery codes now (shown once):</strong>
+            <div id="ops-totp-recovery-list" class="mc-recovery-grid"></div>
+          </div>
+          <form id="ops-totp-disable-form" class="mc-ops-card hidden" method="post" hidden>
+            <div class="mc-form-grid">
+              <label class="mc-field">
+                <span data-i18n="sec.totp_password">Current Password</span>
+                <input id="ops-totp-disable-password" class="mc-input" type="password" autocomplete="current-password" required>
+              </label>
+              <label class="mc-field">
+                <span data-i18n="sec.totp_disable_code">Current 2FA / Recovery Code</span>
+                <input id="ops-totp-disable-code" class="mc-input" type="text" autocomplete="one-time-code" required>
+              </label>
+            </div>
+            <div class="mc-ops-actions">
+              <button id="btn-ops-totp-disable" class="mc-btn mc-btn-danger mc-btn-sm" type="submit" data-i18n="sec.totp_disable_btn">Disable 2FA</button>
+            </div>
+          </form>
+        </div>
+      </section>
+      <section id="ops-panel-users" class="mc-ops-panel hidden" role="tabpanel" aria-labelledby="btn-ops-tab-users" tabindex="0" hidden>
+        <form id="ops-user-create-form" class="mc-subpanel mc-ops-card" method="post">
+          <h3 class="mc-panel-title" data-i18n="rbac.create_title">Add Team Member</h3>
+          <div class="mc-form-grid">
+            <label class="mc-field">
+              <span data-i18n="rbac.username">Username</span>
+              <input id="ops-user-username" class="mc-input" type="text" minlength="2" maxlength="32" placeholder="e.g. alice" autocomplete="off" required>
+            </label>
+            <label class="mc-field">
+              <span data-i18n="rbac.password">Password (8–128 chars)</span>
+              <input id="ops-user-password" class="mc-input" type="password" minlength="8" maxlength="128" autocomplete="new-password" required>
+            </label>
+            <label class="mc-field">
+              <span data-i18n="rbac.role">Role</span>
+              <select id="ops-user-role" class="mc-select">
+                <option value="viewer" data-i18n="rbac.role_viewer">Viewer (Read-Only)</option>
+                <option value="operator" data-i18n="rbac.role_operator">Operator (Scoped Control)</option>
+                <option value="admin" data-i18n="rbac.role_admin">Admin (Full Access)</option>
+              </select>
+            </label>
+            <label class="mc-field">
+              <span data-i18n="rbac.allowed_instances">Allowed Instances (comma IDs or *)</span>
+              <input id="ops-user-instances" class="mc-input" type="text" value="*" placeholder="default, bot2 or *" autocomplete="off">
+            </label>
+          </div>
+          <div class="mc-ops-actions">
+            <button id="btn-ops-user-create" class="mc-btn mc-btn-primary mc-btn-sm" type="submit" data-i18n="rbac.create_btn">+ Create User</button>
+          </div>
+        </form>
+        <ul id="ops-users-list" class="mc-audit-list mc-users-list" role="list"></ul>
+        <p id="ops-users-empty" class="mc-alert-empty hidden" data-i18n="rbac.empty" hidden>No team members configured yet (single-admin mode active).</p>
       </section>
     </section>
   </div>

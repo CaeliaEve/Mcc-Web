@@ -223,6 +223,28 @@ def create_app(
     )
     app[APP_CTX_KEY] = ctx
 
+    @web.middleware
+    async def rate_limit_middleware(
+        request: web.Request,
+        handler: Callable[[web.Request], Any],
+    ) -> web.StreamResponse:
+        path = request.path
+        if path.startswith("/api/"):
+            ip = _client_ip(request)
+            if path == "/api/ping" or (path.startswith("/api/instances/") and path.endswith("/ping")):
+                ok, retry = ctx.rate_limiter.check_ip_ping(ip)
+            else:
+                ok, retry = ctx.rate_limiter.check_ip_api(ip)
+            if not ok:
+                return web.json_response(
+                    {"error": "Too many requests", "code": "rate_limited"},
+                    status=429,
+                    headers={"Retry-After": str(max(1, int(retry + 0.99)))},
+                )
+        return await handler(request)
+
+    app.middlewares.append(rate_limit_middleware)
+
     fleet_digest_task: Optional[asyncio.Task[None]] = None
 
     async def _fleet_digest_loop() -> None:
@@ -234,15 +256,23 @@ def create_app(
                 last_frame = None
                 continue
             try:
-                payload = {"type": "fleet_digest", "items": ctx.build_fleet_digest()}
-                frame = json.dumps(payload, ensure_ascii=False)
+                all_items = ctx.build_fleet_digest()
+                frame = json.dumps({"type": "fleet_digest", "items": all_items}, ensure_ascii=False)
                 now = monotonic()
                 if frame != last_frame or (now - last_sent_at) >= 10.0:
                     last_frame = frame
                     last_sent_at = now
                     for session in list(ws_clients.values()):
-                        if session.close_reason is None and not session.ws.closed:
+                        if session.close_reason is not None or session.ws.closed:
+                            continue
+                        principal = config_mgr.resolve_token(session.token)
+                        if principal is None:
+                            continue
+                        if principal.is_admin or "*" in principal.allowed_instances:
                             session.enqueue_raw(frame)
+                        else:
+                            scoped = [it for it in all_items if principal.can_access_instance(it["id"])]
+                            session.enqueue({"type": "fleet_digest", "items": scoped})
             except asyncio.CancelledError:
                 raise
             except Exception:

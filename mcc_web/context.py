@@ -18,11 +18,12 @@ from urllib.parse import urlsplit
 from aiohttp import web
 
 from .audit import AuditLog
-from .config import ConfigManager, _block_coordinate
+from .config import AuthPrincipal, ConfigManager, ROOT_USER_ID, _block_coordinate, _token_digest
 from .gtnh.choice_presets import ChoicePresetManager
 from .gtnh.client import GtnhClient
 from .instances import MultiInstanceManager
 from .notifications import NotificationManager
+from .rate_limit import DualRateLimiter
 
 _PIN_REQUIRED_ERROR = "PIN required or incorrect"
 _PIN_RATE_LIMIT_ERROR = "PIN 验证错误次数过多，请 1 分钟后再试"
@@ -237,6 +238,8 @@ class AppContext:
     gtnh_refresh_locks: dict[str, asyncio.Lock] = field(default_factory=dict)
     password_change_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     backup_import_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    rate_limiter: DualRateLimiter = field(default_factory=DualRateLimiter)
+    mfa_challenges: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def resolve_static_dir(self) -> str:
         server_mod = sys.modules.get("mcc_web.server")
@@ -255,16 +258,62 @@ class AppContext:
     def check_auth(self, request: web.Request) -> bool:
         return check_auth(request, self.config_mgr)
 
+    def auth_principal(self, request: web.Request) -> Optional[AuthPrincipal]:
+        token = _request_token(request)
+        return self.config_mgr.resolve_token(token) if token else None
+
+    def actor_label(self, request: web.Request) -> str:
+        principal = self.auth_principal(request)
+        if principal is None or principal.user_id == ROOT_USER_ID:
+            return "web"
+        return f"web:{principal.username}"
+
+    @staticmethod
+    def redact_for_principal(payload: dict[str, Any], principal: Optional[AuthPrincipal]) -> dict[str, Any]:
+        if principal is not None and principal.role == "viewer" and "known_seed" in payload:
+            copy = dict(payload)
+            copy["known_seed"] = None
+            return copy
+        return payload
+
     def check_csrf(self, request: web.Request) -> Optional[web.Response]:
         if not _check_cookie_origin(request):
             return web.json_response({"error": "Cross-origin request rejected"}, status=403)
         return None
 
-    def require_auth(self, request: web.Request, *, csrf: bool = False) -> Optional[web.Response]:
-        if not self.check_auth(request):
+    def check_mc_write_limit(self, request: web.Request, inst_id: str) -> Optional[web.Response]:
+        token = _request_token(request)
+        key = _token_digest(token) if token else _client_ip(request)
+        allowed, retry_after = self.rate_limiter.check_mc_write(key, inst_id)
+        if not allowed:
+            return web.json_response(
+                {"error": "Rate limit exceeded for game actions", "code": "rate_limited"},
+                status=429,
+                headers={"Retry-After": str(max(1, int(retry_after + 0.99)))},
+            )
+        return None
+
+    def require_auth(
+        self,
+        request: web.Request,
+        *,
+        csrf: bool = False,
+        role: Optional[str] = None,
+        write: bool = False,
+        instance_id: Optional[str] = None,
+    ) -> Optional[web.Response]:
+        principal = self.auth_principal(request)
+        if principal is None:
             return web.json_response({"error": "Unauthorized"}, status=401)
         if csrf:
-            return self.check_csrf(request)
+            if (csrf_err := self.check_csrf(request)) is not None:
+                return csrf_err
+        if role == "admin" and not principal.is_admin:
+            return web.json_response({"error": "Forbidden: admin role required"}, status=403)
+        if write and not principal.can_write:
+            return web.json_response({"error": "Forbidden: read-only viewer role"}, status=403)
+        if instance_id is not None and not principal.can_access_instance(instance_id):
+            return web.json_response({"error": "Forbidden: instance access denied"}, status=403)
         return None
 
     async def parse_json_dict(
@@ -317,13 +366,25 @@ class AppContext:
         return None
 
     async def instance_post_body(
-        self, request: web.Request, inst_id: str, *, allow_empty: bool = False
+        self,
+        request: web.Request,
+        inst_id: str,
+        *,
+        allow_empty: bool = False,
+        role: Optional[str] = None,
+        mc_write: bool = False,
     ) -> tuple[Optional[dict[str, Any]], Optional[web.Response]]:
-        if (err := self.require_auth(request, csrf=True)) is not None:
+        if (err := self.require_auth(request, csrf=True, role=role, write=True, instance_id=inst_id)) is not None:
             return None, err
         if inst_id not in self.instance_mgr.instances_meta:
             return None, web.json_response({"error": "Instance not found"}, status=404)
-        return await self.parse_json_dict(request, allow_empty=allow_empty)
+        body, error = await self.parse_json_dict(request, allow_empty=allow_empty)
+        if error is not None:
+            return None, error
+        if mc_write:
+            if (rl_err := self.check_mc_write_limit(request, inst_id)) is not None:
+                return None, rl_err
+        return body, None
 
     def gtnh_access_error(self, pm: Any, *, allow_afk: bool = False) -> Optional[web.Response]:
         if pm is None:
@@ -350,9 +411,9 @@ class AppContext:
     def get_gtnh_client(
         self, request: web.Request, *, allow_afk: bool = False
     ) -> tuple[str, Optional[GtnhClient], Optional[web.Response]]:
-        if not self.check_auth(request):
-            return "", None, web.json_response({"error": "Unauthorized"}, status=401)
         inst_id = request.match_info.get("id", "")
+        if (err := self.require_auth(request, instance_id=inst_id)) is not None:
+            return "", None, err
         pm = self.instance_mgr.get_instance(inst_id)
         error = self.gtnh_access_error(pm, allow_afk=allow_afk)
         if error is not None:
@@ -371,17 +432,20 @@ class AppContext:
         preset_id = self.instance_mgr.get_quest_choice_preset_id(inst_id)
         return self.choice_presets.get_preset(preset_id) if preset_id else None
 
-    def gtnh_post(self, *, allow_empty: bool = False, allow_afk: bool = False):
+    def gtnh_post(self, *, allow_empty: bool = False, allow_afk: bool = False, rate_limit: bool = True):
         def decorate(action):
             @wraps(action)
             async def handler(request: web.Request) -> web.Response:
-                if (err := self.require_auth(request, csrf=True)) is not None:
-                    return err
                 inst_id = request.match_info.get("id", "")
+                if (err := self.require_auth(request, csrf=True, write=True, instance_id=inst_id)) is not None:
+                    return err
                 body, error = await self.parse_json_dict(request, allow_empty=allow_empty)
                 if error is not None:
                     return error
                 assert body is not None
+                if rate_limit:
+                    if (rl_err := self.check_mc_write_limit(request, inst_id)) is not None:
+                        return rl_err
                 pm = self.instance_mgr.get_instance(inst_id)
                 error = self.gtnh_access_error(pm, allow_afk=allow_afk)
                 if error is not None:
@@ -484,10 +548,20 @@ class AppContext:
         }
 
     def broadcast_all_sessions(self, payload: dict[str, Any]) -> None:
-        targets = [
-            session for session in self.ws_clients.values()
-            if session.close_reason is None and not session.ws.closed
-        ]
+        inst_id = payload.get("instance")
+        ev_type = payload.get("type")
+        targets = []
+        for session in self.ws_clients.values():
+            if session.close_reason is not None or session.ws.closed:
+                continue
+            principal = self.config_mgr.resolve_token(session.token)
+            if principal is None:
+                continue
+            if isinstance(inst_id, str) and not principal.can_access_instance(inst_id):
+                continue
+            if ev_type == "auth_prompt" and not principal.can_write:
+                continue
+            targets.append(session)
         if not targets:
             return
         frame = _serialize_ws_payload(payload)
@@ -495,20 +569,24 @@ class AppContext:
             session.enqueue_raw(frame)
 
     def broadcast_instance_event(self, inst_id: str, payload: dict[str, Any]) -> None:
-        targets = [
-            session for session in self.ws_clients.values()
-            if session.instance == inst_id and session.close_reason is None and not session.ws.closed
-        ]
+        targets = []
+        for session in self.ws_clients.values():
+            if session.instance != inst_id or session.close_reason is not None or session.ws.closed:
+                continue
+            principal = self.config_mgr.resolve_token(session.token)
+            if principal is None or not principal.can_access_instance(inst_id):
+                continue
+            targets.append((session, principal))
         if not targets:
             return
         ev_type = payload.get("type")
         if ev_type in ("inventory", "container"):
             full_targets = [
-                s for s in targets
+                s for s, _ in targets
                 if not getattr(s, "lazy", False) or getattr(s, "active_tab", "terminal") == "inventory"
             ]
             lazy_targets = [
-                s for s in targets
+                s for s, _ in targets
                 if getattr(s, "lazy", False) and getattr(s, "active_tab", "terminal") != "inventory"
             ]
             if full_targets:
@@ -524,8 +602,22 @@ class AppContext:
                 for session in lazy_targets:
                     session.enqueue_raw(summary_frame)
             return
+        if ev_type in ("status", "telemetry") and isinstance(payload.get("data"), dict):
+            raw_frame: Optional[str] = None
+            viewer_frame: Optional[str] = None
+            for session, principal in targets:
+                if principal.role == "viewer" and "known_seed" in payload["data"]:
+                    if viewer_frame is None:
+                        redacted = {**payload, "data": self.redact_for_principal(payload["data"], principal)}
+                        viewer_frame = _serialize_ws_payload(redacted)
+                    session.enqueue_raw(viewer_frame)
+                else:
+                    if raw_frame is None:
+                        raw_frame = _serialize_ws_payload(payload)
+                    session.enqueue_raw(raw_frame)
+            return
         frame = _serialize_ws_payload(payload)
-        for session in targets:
+        for session, _ in targets:
             session.enqueue_raw(frame)
 
     def unbind_proc_broadcast(self, inst_id: str) -> None:
@@ -602,7 +694,12 @@ class AppContext:
     def enqueue_initial_state(
         self, session: Any, inst_id: str, pm: Any, *, since_seq: int = 0
     ) -> None:
-        session.enqueue({"type": "status", "instance": inst_id, "data": pm.get_status()})
+        principal = self.config_mgr.resolve_token(session.token)
+        session.enqueue({
+            "type": "status",
+            "instance": inst_id,
+            "data": self.redact_for_principal(pm.get_status(), principal),
+        })
         if since_seq > 0 and hasattr(pm.ring_buffer, "get_since"):
             entries, truncated = pm.ring_buffer.get_since(since_seq)
             latest_seq = getattr(
@@ -627,7 +724,11 @@ class AppContext:
             getattr(pm, "in_game_status", "offline") == "online"
             or getattr(pm, "mode", "afk") == "gtnh_interactive"
         ):
-            session.enqueue({"type": "telemetry", "instance": inst_id, "data": pm.telemetry_snapshot()})
+            session.enqueue({
+                "type": "telemetry",
+                "instance": inst_id,
+                "data": self.redact_for_principal(pm.telemetry_snapshot(), principal),
+            })
         for event in self.gtnh_snapshot_events(
             inst_id,
             pm,
@@ -635,5 +736,5 @@ class AppContext:
             active_tab=str(getattr(session, "active_tab", "terminal")),
         ):
             session.enqueue(event)
-        if getattr(pm, "pending_auth", None):
+        if getattr(pm, "pending_auth", None) and (principal is None or principal.can_write):
             session.enqueue({"type": "auth_prompt", "instance": inst_id, "data": pm.pending_auth})

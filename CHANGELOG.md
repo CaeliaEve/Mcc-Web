@@ -5,6 +5,26 @@ All notable changes to **MCC-web** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 2026-12-13
+
+### Zero-Dependency Architecture Modularization
+- **Backend Route & Engine Modularization**: Decomposed `mcc_web/server.py` (~355 lines) into `mcc_web/context.py` and dedicated route modules (`routes/{auth,instances,gtnh,ops,ws}.py`), and split `GtnhClient` protocol helpers into `gtnh/{packet_tap,waypoints,slp_ping,telemetry}.py` with zero new runtime dependencies.
+- **Zero-Bundler Native ES Modules & CSS `@layer` Architecture**: Split `app.js` and `gtnh_views.js` into 26 native `.mjs`/`.js` ES modules (`static/js/{core,app,gtnh}/*.mjs`) and `mc-theme.css` into 6 layered stylesheets (`tokens`, `base`, `layout`, `components`, `views`, `responsive`) served with automatic `?v=<sha8>` asset fingerprinting, immutable long-term caching, and clean `sw.js` cache invalidation.
+
+### Runtime Optimization & Zero-Packet GTNH Observatory
+- **SLP-Gated Smart Reconnect & Auth Single-Flight Rate Guard**: Reconnect attempts probe SLP before running OAuth/Yggdrasil authentication (`probing_slp` -> `authenticating` -> `connecting` -> `online`), backed by per-account async single-flight locking, HTTP 429 `Retry-After` / tiered backoff, staggered multi-instance startup jitter, SRV-normalized `SharedServerStore`, and persistent read-only `icons.tar` file-descriptor reuse (`os.pread`).
+- **Lazy WebSocket View Subscription & `fleet_digest` Broadcast**: Clients connect with `?lazy=1&tab=...`, streaming lightweight `inventory_summary` badges while off the Inventory tab and full snapshots on `subscribe_view`, paired with a 2.0-second single-serialized `fleet_digest` summary broadcast.
+- **`0x03` Zero-Packet GTNH Observatory & Full Moon Pre-Alert**: Derives in-game Day count, clock, sunrise/sunset ETA, 8 lunar phases, TPS-scaled Full Moon ETA, and frozen-daylight detection (`doDaylightCycle=false`) purely from passive `0x03` Time Update packets; adds the Observatory badge/popover in the telemetry bar and an opt-in `moon_phase` pre-alert notification event with per-cycle deduplication.
+
+### Touch-Native 4-Breakpoint Mobile & Tablet Pixel UI
+- **4-Breakpoint Adaptive Pixel Shell**: Full desktop (`>1180px`), tablet (`768px–1180px`) with a 64px expandable avatar rail + 320px slide-out 2D Quest Inspector, phone landscape (`640px–768px`) with a 52px left vertical icon rail, and phone portrait (`<640px`) with a compact single-row top capsule + 5-slot mode-aware Bottom Tab Bar, safe-area insets (`viewport-fit=cover`), `visualViewport` keyboard docking, and Bottom Sheet modals.
+- **Native Multi-Pointer Touch Interactions**: 2-finger pinch-to-zoom + damped momentum pan on the 2D Quest canvas with floating 44×44px FABs and 3-snap Bottom Sheet Inspector (`collapsed`/`half`/`full`), two-tap swap + 450ms long-press Touch Action Sheet for Backpack & Container slots, horizontal `scroll-snap` Vending coin strip, and `visibilitychange`-paused background timers.
+
+### Team Security Governance (Zero Extra Dependencies)
+- **Lightweight RBAC (`Admin` / `Operator` / `Viewer`)**: Fully backwards-compatible with legacy single-password `web_config.json`; supports scoped multi-user accounts (`allowed_instances`), strict API/WS permission enforcement, and automatic `known_seed` stripping for read-only `Viewer` accounts.
+- **Pure-Stdlib RFC 6238 TOTP 2FA & Inline QR SVG**: 30-second HMAC-SHA1 TOTP with ±1 skew window, persistent anti-replay step tracking, 8 PBKDF2-hashed one-time recovery codes, and a built-in pure-Python auto-sizing ISO/IEC 18004 QR Code SVG encoder (Versions 1–8 ECC-L) with zero external libraries or image requests.
+- **Host-Only Named Proxy Pool (`MCC_PROXY_POOL_<ALIAS>`) & Dual-Layer TokenBucket Rate Limiting**: Per-instance proxy selection restricted strictly to host-defined alias names (forbidding raw URL SSRF), paired with monotonic per-IP API/SLP and per-`(token, instance)` Minecraft-write `TokenBucket` rate limiters.
+
 ## [0.6.0] - 2026-12-13
 
 ### Protocol Engine & Memory Optimization

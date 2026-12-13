@@ -12,10 +12,18 @@ export const appState = {
   activeTab: 'terminal',
   views: null,
   authenticated: false,
+  role: 'admin',
+  username: 'admin',
+  totpEnabled: false,
+  multiUser: false,
+  proxyPool: [],
   sessionVersion: 0,
   passwordChange: null,
   pinDialog: null,
 };
+
+export const isAdmin = () => appState.role === 'admin';
+export const canWrite = () => appState.role === 'admin' || appState.role === 'operator';
 
 const apiHooks = {
   onSessionRejected: null,

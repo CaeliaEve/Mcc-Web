@@ -13,7 +13,7 @@
 </div>
 
 <p align="center">
-  纯 Python 无 Java · 流式零拷贝跳过降内存 · 免登录 SLP 测速与 SRV/代理隧道 · 5s 有界优雅停机 · 600+ 项自动化测试 · PWA 支持
+  纯 Python 无 Java · 零打包原生 ESM + 4 断点触屏像素 UI · 0x03 零发包 GTNH 天文台 · 纯标准库 RBAC &amp; TOTP 2FA · 宿主机命名代理池 · 590+ 项自动化测试
 </p>
 
 ## 核心能力
@@ -25,18 +25,18 @@
 
 ### 2. 挂机守护、生存遥测与雷达坐标簿
 - **流式省流跳过与双模式热切换**：对区块、粒子、方块批量变更等高体量无关包执行流式零分配跳过，并内置**协议抓包诊断窗（Packet Tap）**直观查看省流比例与 Forge 通道流量；无需重启即可在「纯净挂机（AFK）」与「GTNH 交互」间热切换并保持 `C08` 时长累计。
-- **实时生存探针、周边玩家雷达与坐标簿**：实时解析生命值、饱食度、经验等级、TPS 与 Tab 玩家列表；内置**周边玩家实体雷达**（实时距离与坐标）以及独立实例**坐标簿与自动死亡记录**（支持分类筛选、当前位置一键落盘与合规 `/seed` 捕获复制）。
+- **实时生存探针、0x03 零发包 GTNH 天文台、周边玩家雷达与坐标簿**：实时解析生命值、饱食度、经验等级、TPS 与 Tab 玩家列表；基于已有 `0x03` 时间包零发包推算游戏天数、昼夜倒计时、8 相月相与 TPS 加权满月倒计时（支持 `doDaylightCycle=false` 冻结识别与 `moon_phase` 满月提前告警）；内置**周边玩家实体雷达**与独立实例**坐标簿/自动死亡记录**。
 - **残血保命与异常保护**：支持残血自动断线保命、告警通知或自动发送重生包（`0x16`），并提供低 TPS 阈值告警与指数退避自动重连。
 
 ### 3. 网络隧道、告警通知与受控远控
 - **免登录 SLP 探针、DNS SRV 与出站代理隧道**：无需启动实例即可发起 1.7.10 SLP 连通性测速（真实 RTT、在线人数/样本、Forge 模组数与差异、SRV 标识）；原生支持 `_minecraft._tcp` DNS SRV 自动解析及宿主机级 `SOCKS5` / `SOCKS5h` / `HTTP CONNECT` 游戏与认证出站代理。
-- **零额外依赖多通道告警**：原生基于 `aiohttp` 异步投递 **Discord / Telegram / 自定义 Webhook**，覆盖 13 类本地化事件（上下线、重连耗尽、微软设备码、自动购入、售货机/锁异常、可领任务、聊天关键词、残血、死亡、低 TPS 与**周边玩家靠近**）；内置 DNS 绑定级 SSRF 拦截。
+- **零额外依赖多通道告警**：原生基于 `aiohttp` 异步投递 **Discord / Telegram / 自定义 Webhook**，覆盖 14 类本地化事件（上下线、重连耗尽、微软设备码、自动购入、售货机/锁异常、可领任务、聊天关键词、残血、死亡、低 TPS、周边玩家靠近与**满月提前告警**）；内置 DNS 绑定级 SSRF 拦截。
 - **Telegram 数字白名单远控**：可选启用 Telegram Long-Polling 远控，严格校验数字 `allowed_chat_ids` 白名单，仅开放固定安全枚举指令（`/help`、`/status`、`/start`、`/stop`、`/relog` 及预设多选 `/claim`），并拒绝修改已设 PIN 锁的实例状态。
 - **加密整包备份与脱敏审计**：支持一键导出整包配置与预设备份（默认自动剥离密钥；勾选包含凭据时强制采用 **PBKDF2-SHA256 + AES-256-GCM** 口令加密），并持久化定长自动脱敏的 `audit_log.jsonl` 审计日志。
 
 ### 4. 多实例认证与界面体验
-- **多账号认证与实例沙箱**：支持微软 OAuth 设备码登录（自动弹窗并支持 `?otc=` 链接预填）、Yggdrasil 外置皮肤站与离线模式；多实例目录隔离运行，可为单实例配置独立 PIN 锁。
-- **原生 1.7.10 彩色聊天与双主题 PWA**：完整解析 Minecraft `§0`–`§f` 颜色码、内置翻译键、`§k` 乱码动画与安全可点击链接；默认英文界面并支持简体中文热切、深色/浅色两套像素风主题及桌面/移动端 PWA 安装。
+- **多账号认证、轻量 RBAC 与纯标准库 TOTP 2FA**：支持微软 OAuth 设备码登录、Yggdrasil 外置皮肤站与离线模式；内置 100% 向后兼容单密码模式的轻量级 **RBAC（`Admin` / `Operator` / `Viewer` + 实例白名单 + Viewer 种子自动脱敏）** 与零外部依赖 **RFC 6238 TOTP 双因素认证**（内联纯 Python QR SVG + 抗重放 + 8 组一次性恢复码）。
+- **四断点触屏像素 UI、原生 1.7.10 彩色聊天与双主题 PWA**：针对手机竖屏（底部 5 槽导航 + 软键盘吸底）、手机横屏（52px 左侧竖轨）、平板（64px 可展开头像轨 + 2D 任务侧滑详情）与桌面端深度适配，支持双指捏合缩放 2D 任务画布与长按槽位菜单；默认英文界面并支持简体中文热切、深色/经典浅色两套像素风主题。
 
 ## 2 分钟快速开始
 
@@ -118,6 +118,8 @@ python scripts/build_gtnh_catalog.py \
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
 | `MCC_MC_PROXY` | 空 | Minecraft TCP 游戏连接与免登录 SLP 测速出站代理（支持 `socks5://`、`socks5h://`、`http://`；若为 `http://` 且未设 `MCC_AUTH_PROXY`，认证请求亦复用）。 |
+| `MCC_PROXY_POOL_<ALIAS>` | 空 | 宿主机命名代理池（如 `MCC_PROXY_POOL_JP1=socks5h://127.0.0.1:1080`），实例仅绑定别名、杜绝原始 URL SSRF。 |
+| `MCC_DISABLE_RATE_LIMIT` | `false` | 设为 `true`/`1` 可关闭双层令牌桶（IP API/SLP + 游戏写动作）限流。 |
 | `MCC_AUTH_PROXY` | 空 | 微软 / Mojang / Yggdrasil 认证专用 HTTP(S) 出站代理（优先于 `MCC_MC_PROXY`）。 |
 | `MCC_DNS_SERVERS` | 系统解析器 | 逗号分隔的自定义 DNS 服务器地址（如 `127.0.0.1:53,[::1]:53`），用于 `_minecraft._tcp` SRV 解析。 |
 | `MCC_DISABLE_SRV` | `false` | 设为 `1`/`true`/`yes` 时禁用 `_minecraft._tcp` DNS SRV 记录自动发现。 |
@@ -184,12 +186,13 @@ docker run -d \
 
 ```text
 Mcc-Web/
-├── mcc_web/             # Web 后端、多实例沙箱、告警/备份/审计与 1.7.10 Forge/GTNH 引擎
-│   ├── gtnh/            # 协议编解码、认证、背包、任务书与预设、售货机、AFK 守护
-│   └── static/          # 双语像素风前端（index.html, i18n.js, app.js, gtnh_views.js, sw.js）
+├── mcc_web/             # Web 后端（server.py, context.py, config.py, totp.py, rate_limit.py 等）
+│   ├── routes/          # 认证/RBAC、实例、GTNH 交互、运维备份审计与 WebSocket 路由模块
+│   ├── gtnh/            # 1.7.10 Forge 协议栈、天文台、SLP 探针、代理隧道、抓包、雷达、背包/任务/售货机
+│   └── static/          # 零打包原生 ESM + CSS @layer 双语四断点像素前端（css/*, js/*, index.html, sw.js）
 ├── scripts/             # NeoNEI-Exporter 离线物品库构建工具
 ├── deploy/              # systemd 服务单元与 SSH + Nginx HTTPS 部署脚本
-├── tests/               # 530+ 项协议、API、前端与容器契约测试
+├── tests/               # 590+ 项协议、API、安全治理、前端与容器契约测试
 ├── Dockerfile           # 多阶段非 root 容器构建定义
 └── docker-compose.yml   # 默认回环绑定的容器编排配置
 ```
@@ -197,6 +200,7 @@ Mcc-Web/
 ```sh
 pip install -e ".[dev,deploy]"
 node --check mcc_web/static/i18n.js mcc_web/static/app.js mcc_web/static/gtnh_views.js mcc_web/static/sw.js
+find mcc_web/static/js -name '*.mjs' -print0 | xargs -0 -n1 node --check
 python -m pytest
 ```
 

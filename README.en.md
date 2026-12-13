@@ -13,7 +13,7 @@
 </div>
 
 <p align="center">
-  Pure Python, No Java · Zero-Allocation Streaming Packet Skipper · Loginless SLP Probe &amp; SRV/Proxy Tunneling · 5s Bounded Shutdown · 600+ Automated Tests · PWA Ready
+  Pure Python, No Java · Zero-Bundler Native ESM + 4-Breakpoint Touch Pixel UI · 0x03 Zero-Packet GTNH Observatory · Stdlib RBAC &amp; TOTP 2FA · Named Proxy Pool · 590+ Automated Tests
 </p>
 
 ## Core Capabilities
@@ -25,18 +25,18 @@
 
 ### 2. AFK Guard, Survival Telemetry & Radar Waypoints
 - **Streaming Packet Skipper & Live Mode Hot-Switching**: Drains high-volume unused world/chunk/particle packets directly from the TCP stream without payload allocation, paired with a **Protocol Packet Tap** modal reporting skipped byte savings and Forge channel traffic; hot-switches live between **AFK** and **GTNH Interactive** modes while keeping `C08` playtime heartbeats active.
-- **Survival Probes, Nearby Player Radar & Waypoints**: Decodes HP, hunger, XP level, TPS, and the Tab roster in real time; includes a **Nearby Player Entity Radar** (live distance and coordinates) plus per-instance **Waypoints & Automatic Death History** (category filters, current-position quick save, and passive `/seed` chat capture).
+- **Survival Probes, 0x03 Zero-Packet GTNH Observatory, Nearby Radar & Waypoints**: Decodes HP, hunger, XP level, TPS, and the Tab roster in real time; computes in-game Day, sunrise/sunset ETA, 8 lunar phases, TPS-scaled Full Moon ETA, and frozen-daylight state passively from `0x03` packets (with opt-in `moon_phase` pre-alerts); includes a **Nearby Player Entity Radar** plus per-instance **Waypoints & Automatic Death History**.
 - **Low-HP Protection & Anomaly Alerts**: Configurable low-HP survival actions (auto-disconnect, alert notification, or `0x16` auto-respawn), exponential-backoff reconnect, and low-TPS threshold alerts.
 
 ### 3. Network Tunneling, Notifications & Guarded Remote Control
 - **Loginless SLP Probe, DNS SRV & Outbound Proxy Tunneling**: Test 1.7.10 server status and true RTT without starting an instance (online/max players, player sample, Forge mod count & local `mod_diff`, SRV badge), backed by pure-Python `_minecraft._tcp` DNS SRV resolution and host-managed `SOCKS5` / `SOCKS5h` / `HTTP CONNECT` game and auth proxies.
-- **Zero-Extra-Dependency Multi-Channel Alerts**: Native `aiohttp` delivery to **Discord / Telegram / Custom Webhooks** covering 13 localized events (online, offline, relog exhausted, Microsoft device code, auto-buy, vending/keeper errors, claimable quests, chat keywords, low HP, death, low TPS, and **nearby player radar**), protected by DNS-pinned SSRF blocking.
+- **Zero-Extra-Dependency Multi-Channel Alerts**: Native `aiohttp` delivery to **Discord / Telegram / Custom Webhooks** covering 14 localized events (online, offline, relog exhausted, Microsoft device code, auto-buy, vending/keeper errors, claimable quests, chat keywords, low HP, death, low TPS, nearby player radar, and **Full Moon pre-alerts**), protected by DNS-pinned SSRF blocking.
 - **Telegram Numeric-Allowlist Remote Control**: Opt-in Telegram Long-Polling bot gated by a strict numeric `allowed_chat_ids` allowlist, exposing only six fixed safe commands (`/help`, `/status`, `/start`, `/stop`, `/relog`, and preset multi-choice `/claim`) while refusing state mutations on PIN-locked instances.
 - **Encrypted Backups & Scrubbed Audit Trail**: Whole-panel configuration and preset backup/restore (sanitized by default, or encrypted with **PBKDF2-SHA256 + AES-256-GCM** when secrets are included) alongside a bounded, secret-scrubbing `audit_log.jsonl` audit log.
 
 ### 4. Multi-Instance Auth & Console UX
-- **Multi-Account Auth & Sandboxes**: Supports Microsoft OAuth device-code sign-in (automatic modal with `?otc=` prefill links), Yggdrasil external skin/auth servers, and offline mode; isolates each instance in its own directory sandbox with optional per-instance PIN locks.
-- **Native 1.7.10 Colored Chat & Dual-Theme PWA**: Renders Minecraft `§0`–`§f` color codes, built-in translation keys, `§k` obfuscated text, and clickable links; ships with English (default) and Simplified Chinese live switching, dark and classic light pixel themes, and desktop/mobile PWA installation.
+- **Multi-Account Auth, Lightweight RBAC & Pure-Stdlib TOTP 2FA**: Supports Microsoft OAuth device-code sign-in, Yggdrasil external servers, and offline mode; adds backwards-compatible **RBAC (`Admin` / `Operator` / `Viewer` with per-instance scoping and Viewer `known_seed` redaction)** plus zero-dependency **RFC 6238 TOTP 2FA** (inline pure-Python QR SVG, anti-replay tracking, and 8 one-time recovery codes).
+- **4-Breakpoint Touch Pixel UI, Colored Chat & Dual-Theme PWA**: Adaptive touch-native layouts across phone portrait (5-slot bottom bar + keyboard dock), phone landscape (52px left icon rail), tablet (64px expandable avatar rail + 2D quest slide-out inspector), and desktop, with 2-finger pinch-to-zoom on 2D quests, long-press slot action sheets, `§0`–`§f` rich chat, English/Chinese live switching, and Dark/Classic themes.
 
 ## 2-Minute Quick Start
 
@@ -118,6 +118,8 @@ To report a vulnerability privately, follow [SECURITY.md](SECURITY.md) via GitHu
 | Variable | Default | Description |
 | --- | --- | --- |
 | `MCC_MC_PROXY` | Empty | Outbound proxy URL for Minecraft TCP connections and loginless SLP probes (`socks5://`, `socks5h://`, or `http://`; HTTP proxy is also inherited by auth requests when `MCC_AUTH_PROXY` is unset). |
+| `MCC_PROXY_POOL_<ALIAS>` | Empty | Host-managed named proxy pool entries (e.g. `MCC_PROXY_POOL_JP1=socks5h://127.0.0.1:1080`); instances bind aliases only, preventing arbitrary URL SSRF. |
+| `MCC_DISABLE_RATE_LIMIT` | `false` | Set to `true`/`1` to disable dual-layer TokenBucket (IP API/SLP + MC write) rate limiting. |
 | `MCC_AUTH_PROXY` | Empty | Dedicated outbound HTTP(S) proxy URL for Microsoft / Mojang / Yggdrasil authentication (overrides `MCC_MC_PROXY`). |
 | `MCC_DNS_SERVERS` | System resolvers | Comma-separated DNS server endpoints (e.g. `127.0.0.1:53,[::1]:53`) for `_minecraft._tcp` SRV lookups. |
 | `MCC_DISABLE_SRV` | `false` | Set to `1`/`true`/`yes` to disable `_minecraft._tcp` DNS SRV auto-discovery. |
@@ -184,12 +186,13 @@ Before uploading code, the script **automatically snapshots existing runtime con
 
 ```text
 Mcc-Web/
-├── mcc_web/             # Web backend, multi-instance sandboxes, alerts/backup/audit & 1.7.10 Forge/GTNH engine
-│   ├── gtnh/            # Protocol codecs, auth, inventory, quests & presets, vending, AFK guard
-│   └── static/          # Bilingual pixel UI (index.html, i18n.js, app.js, gtnh_views.js, sw.js)
+├── mcc_web/             # Web backend (server.py, context.py, config.py, totp.py, rate_limit.py, etc.)
+│   ├── routes/          # Modular auth/RBAC, instance, GTNH, ops, and WebSocket route handlers
+│   ├── gtnh/            # 1.7.10 Forge protocol, observatory, SLP probe, proxy tunnel, tap, radar, inventory/quests/vending
+│   └── static/          # Zero-bundler native ESM + CSS @layer bilingual 4-breakpoint pixel UI (css/*, js/*, index.html, sw.js)
 ├── scripts/             # Offline NeoNEI-Exporter SQLite catalog builder
 ├── deploy/              # Hardened systemd unit & SSH + Nginx HTTPS deployment script
-├── tests/               # 530+ protocol, API, frontend, and packaging contract tests
+├── tests/               # 590+ protocol, API, security governance, frontend, and packaging contract tests
 ├── Dockerfile           # Multi-stage non-root container image definition
 └── docker-compose.yml   # Loopback-first Docker Compose configuration
 ```
@@ -197,6 +200,7 @@ Mcc-Web/
 ```sh
 pip install -e ".[dev,deploy]"
 node --check mcc_web/static/i18n.js mcc_web/static/app.js mcc_web/static/gtnh_views.js mcc_web/static/sw.js
+find mcc_web/static/js -name '*.mjs' -print0 | xargs -0 -n1 node --check
 python -m pytest
 ```
 

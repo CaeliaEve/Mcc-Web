@@ -1,12 +1,13 @@
 import { $, finishConfirm, hideTooltip, isVisible, setDrawer, showToast, t, text, visible } from '../core/dom.mjs';
 import { defaultVerificationUrl, errorMessage, verificationLink, verificationUrl } from '../core/format.mjs';
-import { apiFetch, appState, cancelPins, instances, notifyViews, pins, reportError, updateTabBadges } from '../core/api.mjs';
+import { apiFetch, appState, cancelPins, instances, isAdmin, notifyViews, pins, reportError, updateTabBadges } from '../core/api.mjs';
 import { closeSocket, connectSocket, lastLogSeqByInstance } from '../core/ws.mjs';
 
 export const authPrompts = new Map();
 
 let authFocus = null;
 let passwordFocus = null;
+let pendingMfaToken = null;
 
 const authHooks = {
   loadInstances: null,
@@ -18,18 +19,45 @@ export function configureAuthHooks(hooks) {
   Object.assign(authHooks, hooks);
 }
 
+function applyPrincipal(result) {
+  const user = result?.user;
+  const role = user?.role || result?.role || 'admin';
+  const username = user?.username || result?.username || 'admin';
+  appState.role = role;
+  appState.username = username;
+  appState.totpEnabled = Boolean(user?.totp_enabled);
+  appState.multiUser = Boolean(result?.multi_user);
+  const badge = $('top-role-badge');
+  if (badge) {
+    const showBadge = appState.authenticated && (role !== 'admin' || username !== 'admin');
+    visible('top-role-badge', showBadge);
+    if (showBadge) {
+      text('top-role-badge', `${username} · ${role.toUpperCase()}`);
+      badge.className = `mc-badge ${role === 'viewer' ? 'is-muted' : role === 'operator' ? 'is-gold' : 'is-emerald'}`;
+    }
+  }
+}
+
 export function setAuthenticated(signedIn, result) {
   appState.authenticated = signedIn;
+  if (signedIn && result && (result.user || result.role)) {
+    applyPrincipal(result);
+  } else if (!signedIn) {
+    applyPrincipal({ role: 'admin', username: 'admin', multi_user: false });
+  }
+  const admin = signedIn && isAdmin();
   $('btn-change-password').disabled = !signedIn;
   $('drawer-btn-change-password').disabled = !signedIn;
-  $('btn-open-alerts').disabled = !signedIn;
-  $('drawer-btn-alerts').disabled = !signedIn;
+  $('btn-open-alerts').disabled = !admin;
+  $('drawer-btn-alerts').disabled = !admin;
   $('btn-open-ops').disabled = !signedIn;
   $('drawer-btn-ops').disabled = !signedIn;
   $('btn-open-waypoints').disabled = !signedIn;
   $('drawer-btn-waypoints').disabled = !signedIn;
   $('btn-open-packet-tap').disabled = !signedIn;
   $('drawer-btn-packet-tap').disabled = !signedIn;
+  visible('btn-add-instance', admin);
+  visible('drawer-btn-add-instance', admin);
   visible('password-warning-banner', signedIn && result?.must_change_password === true);
 }
 
@@ -37,7 +65,17 @@ export async function checkSession() {
   const version = appState.sessionVersion;
   const result = await apiFetch('/api/auth/check');
   if (version !== appState.sessionVersion) return false;
-  setAuthenticated(result?.authenticated === true, result);
+  let profile = result;
+  if (result?.authenticated === true) {
+    try {
+      const me = await apiFetch('/api/auth/me', { loginOnUnauthorized: false });
+      if (version !== appState.sessionVersion) return false;
+      if (me?.authenticated) profile = { ...result, ...me };
+    } catch (_) {
+      // Fallback gracefully to basic check response.
+    }
+  }
+  setAuthenticated(result?.authenticated === true, profile);
   return appState.authenticated;
 }
 
@@ -49,9 +87,26 @@ export function renewSession(result) {
   authHooks.loadAfkIfLoading?.();
 }
 
+export function resetAuthTotpStep() {
+  pendingMfaToken = null;
+  visible('auth-credentials-step', true);
+  visible('auth-totp-step', false);
+  visible('btn-auth-totp-back', false);
+  const pw = $('password-input');
+  const totp = $('auth-totp-input');
+  if (pw) pw.disabled = false;
+  if (totp) {
+    totp.value = '';
+    totp.disabled = true;
+    totp.required = false;
+  }
+  text('btn-login', t('auth.submit'));
+}
+
 export function openAuth() {
   const authenticated = appState.authenticated;
   if (!isVisible('auth-modal') || !authenticated) authFocus = authenticated ? document.activeElement : null;
+  resetAuthTotpStep();
   text('auth-error', '');
   visible('btn-close-auth', authenticated);
   visible('auth-modal', true);
@@ -59,6 +114,7 @@ export function openAuth() {
 }
 
 export function closeAuth() {
+  resetAuthTotpStep();
   visible('auth-modal', false);
   $('auth-form').reset();
   text('auth-error', '');
@@ -121,27 +177,55 @@ export function requireLogin() {
 }
 
 export async function login() {
+  const username = $('auth-username');
   const password = $('password-input');
+  const totpInput = $('auth-totp-input');
   const submit = $('btn-login');
   if (submit.disabled) return;
   submit.disabled = $('btn-close-auth').disabled = true;
   text('auth-error', '');
   try {
-    const result = await apiFetch('/api/auth', {
-      method: 'POST', body: { password: password.value }, loginOnUnauthorized: false,
-    });
+    let result;
+    if (pendingMfaToken) {
+      result = await apiFetch('/api/auth/totp', {
+        method: 'POST',
+        body: { mfa_token: pendingMfaToken, code: totpInput.value.trim() },
+        loginOnUnauthorized: false,
+      });
+    } else {
+      const cleanUser = username?.value?.trim() || undefined;
+      result = await apiFetch('/api/auth', {
+        method: 'POST',
+        body: { password: password.value, username: cleanUser },
+        loginOnUnauthorized: false,
+      });
+      if (result?.mfa_required && result?.mfa_token) {
+        pendingMfaToken = result.mfa_token;
+        visible('auth-credentials-step', false);
+        visible('auth-totp-step', true);
+        visible('btn-auth-totp-back', true);
+        password.disabled = true;
+        totpInput.disabled = false;
+        totpInput.required = true;
+        totpInput.value = '';
+        text('btn-login', t('auth.totp_submit'));
+        totpInput.focus();
+        return;
+      }
+    }
     closeAuth();
     renewSession(result);
     await authHooks.loadInstances?.();
   } catch (error) {
     if (isVisible('auth-modal')) {
       text('auth-error', errorMessage(error));
-      password.focus();
+      if (pendingMfaToken) totpInput.focus();
+      else password.focus();
     } else {
       reportError(error);
     }
   } finally {
-    password.value = '';
+    if (!pendingMfaToken) password.value = '';
     submit.disabled = $('btn-close-auth').disabled = false;
   }
 }

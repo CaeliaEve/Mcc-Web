@@ -178,6 +178,7 @@ async def ping_minecraft_server(
     forge: bool = True,
     timeout: float = 10.0,
     proxy_url: str | None = None,
+    proxy_alias: str | None = None,
     explicit_port: bool = False,
 ) -> dict[str, Any]:
     """Perform MC 1.7.10 Server List Ping (0x00 Status + 0x01 Ping/Pong) with SRV & proxy support."""
@@ -203,11 +204,13 @@ async def ping_minecraft_server(
     )
 
     conn_budget = max(0.2, deadline - loop.time())
+    conn_kwargs: dict[str, Any] = {"proxy_url": proxy_url, "connect_timeout": conn_budget}
+    if proxy_alias:
+        conn_kwargs["proxy_alias"] = proxy_alias
     reader, writer = await open_proxied_connection(
         resolved_host,
         resolved_port,
-        proxy_url=proxy_url,
-        connect_timeout=conn_budget,
+        **conn_kwargs,
     )
     _configure_socket(writer)
     ping_stream = PacketStream(reader, writer, max_packet_size=LOGIN_MAX_PACKET_SIZE)
@@ -381,10 +384,14 @@ async def probe_slp_mods(
     load_cached: Callable[[], dict[str, str]],
     save_cached: Callable[[dict[str, str]], None],
     log_fn: Callable[[str], None],
+    proxy_alias: str = "",
 ) -> tuple[dict[str, str], bool]:
     """Run an SLP probe before authentication and extract or fallback FML modinfo."""
     try:
-        slp = await ping_fn(host, port, forge=forge, timeout=timeout)
+        ping_kwargs: dict[str, Any] = {"forge": forge, "timeout": timeout}
+        if proxy_alias:
+            ping_kwargs["proxy_alias"] = proxy_alias
+        slp = await ping_fn(host, port, **ping_kwargs)
     except Exception as error:
         log_fn(f"Server SLP probe failed ({type(error).__name__}); skipping auth until server responds.")
         raise ConnectionError(f"SLP probe failed ({type(error).__name__})") from error

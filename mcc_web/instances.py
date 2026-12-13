@@ -24,6 +24,7 @@ from mcc_web.config import (
 from mcc_web.gtnh.afk import DEFAULT_AFK_CONFIG, normalize_afk_config
 from mcc_web.gtnh.catalog import ItemCatalog
 from mcc_web.gtnh.client import GtnhClient, VALID_MODES, WaypointStore
+from mcc_web.gtnh.network import validate_proxy_alias
 from mcc_web.gtnh.quests import QuestManager
 from mcc_web.gtnh.shared_store import SharedServerStore
 from mcc_web.gtnh.vending import VendingManager, normalize_auto_buy_config
@@ -125,6 +126,7 @@ class InstanceInfo:
     pending_auth: Optional[Dict[str, Any]] = None
     auth_server_url: str = ""
     quest_choice_preset_id: Optional[str] = None
+    proxy_alias: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -382,6 +384,7 @@ class MultiInstanceManager:
             catalog=self.catalog,
             on_player_resolved=_persist_resolved_player,
             shared_store=self.shared_store,
+            proxy_alias=str(meta.get("proxy_alias", "") or ""),
         )
         try:
             client.target_server = _format_server_address(client.server_host, client.server_port)
@@ -472,6 +475,7 @@ class MultiInstanceManager:
             pending_auth=status.get("pending_auth"),
             auth_server_url=meta.get("auth_server_url", ""),
             quest_choice_preset_id=meta.get("quest_choice_preset_id") or None,
+            proxy_alias=str(meta.get("proxy_alias", "") or ""),
         )
 
     def get_instance(self, instance_id: str) -> Optional[GtnhClient]:
@@ -542,6 +546,7 @@ class MultiInstanceManager:
         engine: str = "afk",
         vending_coords: Optional[Dict[str, Any]] = None,
         mode: Optional[str] = None,
+        proxy_alias: str = "",
         *,
         _pin_hash: Optional[str] = None,
     ) -> InstanceInfo:
@@ -554,6 +559,7 @@ class MultiInstanceManager:
             raise ValueError(f"Unsupported account_type: {account_type}")
         norm_mode = _normalize_mode(mode if mode is not None else engine)
         norm_coords = self._normalize_vending_coords(vending_coords)
+        norm_proxy_alias = validate_proxy_alias(proxy_alias)
         default_port = 25565
         if server_host is None:
             server_host, default_port = parse_server_address(self.default_server)
@@ -591,6 +597,7 @@ class MultiInstanceManager:
                 "mode": norm_mode,
                 "engine": norm_mode,
                 "vending_coords": norm_coords,
+                "proxy_alias": norm_proxy_alias,
             }
             proc = self._build_engine_manager(instance_id, meta, inst_dir, password=password)
             self.instances_meta[instance_id] = meta
@@ -626,6 +633,7 @@ class MultiInstanceManager:
         clear_pin: bool = False,
         reset_vending_on_server_change: bool = True,
         reconnect: bool = False,
+        proxy_alias: Optional[str] = None,
     ) -> Optional[Dict[str, Any]]:
         if new_pin is not None and str(new_pin).strip():
             clean_new_pin = str(new_pin).strip()
@@ -647,6 +655,8 @@ class MultiInstanceManager:
             old_account = str(meta.get("account_type", "microsoft")).lower()
             old_login = str(meta.get("login", ""))
             old_auth_url = str(meta.get("auth_server_url", ""))
+            old_proxy_alias = str(meta.get("proxy_alias", "") or "")
+            next_proxy_alias = old_proxy_alias if proxy_alias is None else validate_proxy_alias(proxy_alias)
 
             next_name = meta.get("name", instance_id) if name is None else str(name).strip()
             if not next_name:
@@ -687,7 +697,7 @@ class MultiInstanceManager:
                 or provided_password is not None
                 or next_auth_url != old_auth_url
             )
-            connection_changed = server_changed or auth_changed
+            connection_changed = server_changed or auth_changed or (next_proxy_alias != old_proxy_alias)
             clear_ms_token = (
                 (old_account == "microsoft" and next_account != "microsoft")
                 or (next_account == "microsoft" and next_login != old_login)
@@ -713,6 +723,7 @@ class MultiInstanceManager:
                 meta["account_type"] = next_account
                 meta["login"] = next_login
                 meta["auth_server_url"] = next_auth_url
+                meta["proxy_alias"] = next_proxy_alias
                 if auth_changed:
                     meta["player"] = next_login or next_name
 
@@ -745,6 +756,7 @@ class MultiInstanceManager:
                     player=meta["player"] if auth_changed else None,
                     reset_vending=vending_reset,
                     clear_ms_token=clear_ms_token,
+                    proxy_alias=next_proxy_alias,
                 )
 
             if connection_changed and was_running and reconnect:

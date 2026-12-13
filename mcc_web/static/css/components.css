@@ -1212,3 +1212,63 @@ html[data-theme="classic"] .mc-ptap-chan-chip.is-active {
   padding: 8px 12px;
   font-size: 14px;
 }
+
+/* Phase 4: TOTP QR frame, recovery codes grid, and RBAC team user rows. */
+.mc-totp-qr {
+  display: inline-grid;
+  place-items: center;
+  justify-self: center;
+  padding: 8px;
+  border: 2px solid var(--mc-edge);
+  background: #ffffff;
+}
+
+.mc-totp-qr > svg {
+  display: block;
+  width: min(210px, 68vw);
+  height: auto;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+.mc-recovery-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-block-start: 8px;
+}
+
+.mc-recovery-code {
+  padding: 4px 6px;
+  border: 1px solid var(--mc-edge);
+  background: var(--mc-well);
+  color: var(--mc-well-text);
+  font: 700 12px / 1.3 var(--font-mono);
+  text-align: center;
+}
+
+.mc-user-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding: 8px;
+  border: 1px solid var(--mc-edge);
+  background: var(--mc-card);
+  font-size: 12px;
+}
+
+.mc-user-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 8px;
+  min-width: 0;
+}
+
+.mc-user-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}

@@ -1,11 +1,11 @@
 import {
-  $, alertBadge, asObject, click, create, getLang, on, setDrawer,
+  $, alertBadge, asObject, click, confirmDialog, create, getLang, on, setDrawer,
   showToast, t, text, visible,
 } from '../core/dom.mjs';
 import { errorMessage, isSafeHttpsUrl } from '../core/format.mjs';
-import { apiFetch, appState, instances, reportError } from '../core/api.mjs';
+import { apiFetch, appState, instances, isAdmin, reportError } from '../core/api.mjs';
 
-const opsTabs = ['backup', 'audit'];
+const opsTabs = ['backup', 'audit', 'security', 'users'];
 const GITHUB_REPO = 'CaeliaEve/Mcc-Web';
 const DEFAULT_CONTRIBUTORS = [
   {
@@ -123,19 +123,34 @@ export function closeAbout() {
 export function openOps() {
   if (!appState.authenticated || ops) return;
   setDrawer(false);
+  const admin = isAdmin();
   ops = {
-    focus: document.activeElement, tab: 'backup', busy: false, entries: [], status: null,
+    focus: document.activeElement, tab: admin ? 'backup' : 'security', busy: false,
+    entries: [], users: [], totp: null, status: null,
   };
   $('ops-import-form').reset();
   $('ops-export-secrets').checked = false;
   $('ops-export-passphrase').value = '';
+  $('ops-totp-enable-form')?.reset();
+  $('ops-totp-disable-form')?.reset();
+  $('ops-user-create-form')?.reset();
+  visible('ops-totp-enable-form', false);
+  visible('ops-totp-recovery-box', false);
   text('ops-import-error', '');
+  visible('btn-ops-tab-backup', admin);
+  visible('btn-ops-tab-audit', admin);
+  visible('btn-ops-tab-users', admin);
   updateOpsExportFields();
   renderOpsAuditInstanceOptions();
-  setOpsSubTab('backup');
+  setOpsSubTab(admin ? 'backup' : 'security');
   visible('ops-modal', true);
   $('btn-close-ops').focus();
-  return loadAuditLog();
+  void loadTotpStatus();
+  if (admin) {
+    void loadUsers();
+    return loadAuditLog();
+  }
+  return undefined;
 }
 
 export function closeOps() {
@@ -153,16 +168,20 @@ export function closeOps() {
 
 export function setOpsSubTab(tab) {
   if (!ops || !opsTabs.includes(tab)) return;
+  if (!isAdmin() && tab !== 'security') tab = 'security';
   ops.tab = tab;
   for (const name of opsTabs) {
     const selected = name === tab;
     const button = $(`btn-ops-tab-${name}`);
+    if (!button) continue;
     button.classList.toggle('is-active', selected);
     button.setAttribute('aria-selected', String(selected));
     button.tabIndex = selected ? 0 : -1;
     visible(`ops-panel-${name}`, selected);
   }
-  if (tab === 'audit') loadAuditLog();
+  if (tab === 'audit') void loadAuditLog();
+  else if (tab === 'security') void loadTotpStatus();
+  else if (tab === 'users') void loadUsers();
 }
 
 export function renderOpsStatus() {
@@ -347,17 +366,257 @@ export function renderAuditLog() {
   visible('ops-audit-empty', Boolean(ops && !entries.length));
 }
 
+export function renderTotpPanel() {
+  const info = ops?.totp;
+  const enabled = Boolean(info?.enabled);
+  const badge = $('ops-totp-badge');
+  if (badge) {
+    text('ops-totp-badge', enabled
+      ? t('sec.totp_enabled', { remaining: info?.recovery_codes_remaining ?? 0 })
+      : t('sec.totp_disabled'));
+    badge.className = `mc-badge ${enabled ? 'is-emerald' : 'is-muted'}`;
+  }
+  visible('ops-totp-start-wrap', !enabled);
+  visible('ops-totp-disable-form', enabled);
+  if (enabled) visible('ops-totp-enable-form', false);
+}
+
+export async function loadTotpStatus() {
+  const state = ops;
+  if (!state) return;
+  try {
+    const data = await apiFetch('/api/auth/totp/status');
+    if (ops !== state) return;
+    state.totp = data;
+    appState.totpEnabled = Boolean(data?.enabled);
+    renderTotpPanel();
+  } catch (_) {
+    // Keep current panel state quietly.
+  }
+}
+
+function mountQrSvg(container, svgMarkup) {
+  if (!container || typeof DOMParser === 'undefined') return;
+  const parsed = new DOMParser().parseFromString(String(svgMarkup || ''), 'image/svg+xml');
+  const svgNode = parsed.documentElement;
+  if (svgNode && svgNode.tagName.toLowerCase() === 'svg') {
+    container.replaceChildren(document.importNode(svgNode, true));
+  }
+}
+
+export async function startTotpSetup() {
+  const state = ops;
+  if (!state || state.busy) return;
+  state.busy = true;
+  $('btn-ops-totp-setup').disabled = true;
+  try {
+    const setup = await apiFetch('/api/auth/totp/setup', { method: 'POST', body: {} });
+    if (ops !== state) return;
+    mountQrSvg($('ops-totp-qr'), setup?.qr_svg);
+    text('ops-totp-secret', setup?.secret || '—');
+    $('ops-totp-enable-form').reset();
+    visible('ops-totp-enable-form', true);
+    visible('ops-totp-recovery-box', false);
+    $('ops-totp-enable-password').focus();
+  } catch (error) {
+    if (ops === state) setOpsStatus(null, 'error', null, error?.data?.error || errorMessage(error));
+  } finally {
+    if (ops === state) {
+      state.busy = false;
+      $('btn-ops-totp-setup').disabled = false;
+    }
+  }
+}
+
+export async function confirmTotpEnable() {
+  const state = ops;
+  if (!state || state.busy) return;
+  state.busy = true;
+  $('btn-ops-totp-enable').disabled = true;
+  try {
+    const res = await apiFetch('/api/auth/totp/enable', {
+      method: 'POST',
+      body: {
+        password: $('ops-totp-enable-password').value,
+        code: $('ops-totp-enable-code').value.trim(),
+      },
+      loginOnUnauthorized: false,
+    });
+    if (ops !== state) return;
+    const codes = Array.isArray(res?.recovery_codes) ? res.recovery_codes : [];
+    $('ops-totp-recovery-list').replaceChildren(
+      ...codes.map((code) => create('code', 'mc-recovery-code', String(code))),
+    );
+    visible('ops-totp-recovery-box', codes.length > 0);
+    $('ops-totp-enable-form').reset();
+    setOpsStatus('sec.totp_enabled_toast', 'success');
+    showToast('success', t('sec.totp_enabled_toast'));
+    await loadTotpStatus();
+  } catch (error) {
+    if (ops === state) setOpsStatus(null, 'error', null, error?.data?.error || errorMessage(error));
+  } finally {
+    if (ops === state) {
+      state.busy = false;
+      $('btn-ops-totp-enable').disabled = false;
+    }
+  }
+}
+
+export async function disableTotp() {
+  const state = ops;
+  if (!state || state.busy) return;
+  state.busy = true;
+  $('btn-ops-totp-disable').disabled = true;
+  try {
+    await apiFetch('/api/auth/totp/disable', {
+      method: 'POST',
+      body: {
+        password: $('ops-totp-disable-password').value,
+        code: $('ops-totp-disable-code').value.trim(),
+      },
+      loginOnUnauthorized: false,
+    });
+    if (ops !== state) return;
+    $('ops-totp-disable-form').reset();
+    visible('ops-totp-recovery-box', false);
+    setOpsStatus('sec.totp_disabled_toast', 'success');
+    showToast('success', t('sec.totp_disabled_toast'));
+    await loadTotpStatus();
+  } catch (error) {
+    if (ops === state) setOpsStatus(null, 'error', null, error?.data?.error || errorMessage(error));
+  } finally {
+    if (ops === state) {
+      state.busy = false;
+      $('btn-ops-totp-disable').disabled = false;
+    }
+  }
+}
+
+export async function loadUsers() {
+  const state = ops;
+  if (!state || !isAdmin()) return;
+  try {
+    const data = await apiFetch('/api/users');
+    if (ops !== state) return;
+    state.users = Array.isArray(data?.users) ? data.users : [];
+    renderUsers();
+  } catch (_) {
+    // Ignore when non-admin or unavailable.
+  }
+}
+
+export function renderUsers() {
+  const users = ops?.users ?? [];
+  const rows = users.map((user) => {
+    const row = create('li', 'mc-user-row');
+    const meta = create('div', 'mc-user-meta');
+    const roleTone = user.role === 'admin' ? 'emerald' : user.role === 'operator' ? 'gold' : 'muted';
+    const scopeText = (!user.allowed_instances?.length || user.allowed_instances.includes('*'))
+      ? t('rbac.scope_all')
+      : user.allowed_instances.join(', ');
+    meta.append(
+      create('strong', '', user.username),
+      alertBadge(user.role.toUpperCase(), roleTone),
+      alertBadge(scopeText, 'muted'),
+    );
+    if (user.totp_enabled) meta.append(alertBadge(t('rbac.totp_badge'), 'emerald'));
+    if (user.disabled) meta.append(alertBadge(t('rbac.disabled_badge'), 'redstone'));
+
+    const actions = create('div', 'mc-user-actions');
+    const toggleBtn = create('button', 'mc-btn mc-btn-sm', t(user.disabled ? 'rbac.enable' : 'rbac.disable'));
+    toggleBtn.type = 'button';
+    toggleBtn.addEventListener('click', () => void toggleUserDisabled(user));
+    const delBtn = create('button', 'mc-btn mc-btn-danger mc-btn-sm', t('common.delete'));
+    delBtn.type = 'button';
+    delBtn.addEventListener('click', () => void deleteUser(user));
+    actions.append(toggleBtn, delBtn);
+
+    row.append(meta, actions);
+    return row;
+  });
+  $('ops-users-list').replaceChildren(...rows);
+  text('ops-users-count', String(users.length));
+  visible('ops-users-empty', Boolean(ops && !users.length));
+}
+
+export async function createUser() {
+  const state = ops;
+  if (!state || state.busy || !isAdmin()) return;
+  const username = $('ops-user-username').value.trim();
+  const password = $('ops-user-password').value;
+  const role = $('ops-user-role').value;
+  const rawScope = $('ops-user-instances').value.trim();
+  const allowed_instances = !rawScope || rawScope === '*'
+    ? ['*']
+    : rawScope.split(',').map((s) => s.trim()).filter(Boolean);
+  state.busy = true;
+  $('btn-ops-user-create').disabled = true;
+  try {
+    await apiFetch('/api/users', {
+      method: 'POST',
+      body: { username, password, role, allowed_instances },
+    });
+    if (ops !== state) return;
+    $('ops-user-create-form').reset();
+    $('ops-user-instances').value = '*';
+    setOpsStatus('rbac.user_created', 'success', { name: username });
+    showToast('success', t('rbac.user_created', { name: username }));
+    await loadUsers();
+  } catch (error) {
+    if (ops === state) setOpsStatus(null, 'error', null, error?.data?.error || errorMessage(error));
+  } finally {
+    if (ops === state) {
+      state.busy = false;
+      $('btn-ops-user-create').disabled = false;
+    }
+  }
+}
+
+export async function toggleUserDisabled(user) {
+  const state = ops;
+  if (!state || state.busy || !isAdmin()) return;
+  try {
+    await apiFetch(`/api/users/${encodeURIComponent(user.id)}`, {
+      method: 'PATCH',
+      body: { disabled: !user.disabled },
+    });
+    if (ops !== state) return;
+    showToast('success', t('rbac.user_updated', { name: user.username }));
+    await loadUsers();
+  } catch (error) {
+    if (ops === state) setOpsStatus(null, 'error', null, error?.data?.error || errorMessage(error));
+  }
+}
+
+export async function deleteUser(user) {
+  const state = ops;
+  if (!state || state.busy || !isAdmin()) return;
+  const ok = await confirmDialog(t('common.delete'), t('rbac.delete_confirm', { name: user.username }));
+  if (!ok || ops !== state) return;
+  try {
+    await apiFetch(`/api/users/${encodeURIComponent(user.id)}`, { method: 'DELETE' });
+    if (ops !== state) return;
+    showToast('success', t('rbac.user_deleted', { name: user.username }));
+    await loadUsers();
+  } catch (error) {
+    if (ops === state) setOpsStatus(null, 'error', null, error?.data?.error || errorMessage(error));
+  }
+}
+
 export function bindOpsControls() {
   click(['btn-open-ops', 'drawer-btn-ops'], openOps);
   click(['btn-close-ops'], closeOps);
   for (const tab of opsTabs) click([`btn-ops-tab-${tab}`], () => setOpsSubTab(tab));
   on('ops-tabs', 'keydown', (event) => {
     if (!ops || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    const available = isAdmin() ? opsTabs : ['security'];
     event.preventDefault();
-    const next = event.key === 'Home' ? 'backup' : event.key === 'End' ? 'audit'
-      : ops.tab === 'backup' ? 'audit' : 'backup';
+    const idx = available.indexOf(ops.tab);
+    const next = event.key === 'Home' ? available[0]
+      : event.key === 'End' ? available.at(-1)
+      : available[(idx + available.length + (event.key === 'ArrowRight' ? 1 : -1)) % available.length];
     setOpsSubTab(next);
-    $(`btn-ops-tab-${next}`).focus();
+    $(`btn-ops-tab-${next}`)?.focus();
   });
   on('ops-modal', 'click', (event) => {
     if (event.target === $('ops-modal')) closeOps();
@@ -370,4 +629,8 @@ export function bindOpsControls() {
   on('ops-audit-action', 'change', () => loadAuditLog());
   on('ops-audit-instance', 'change', () => loadAuditLog());
   click(['btn-ops-audit-refresh'], () => loadAuditLog());
+  click(['btn-ops-totp-setup'], () => startTotpSetup().catch(reportError));
+  on('ops-totp-enable-form', 'submit', (event) => { event.preventDefault(); confirmTotpEnable().catch(reportError); });
+  on('ops-totp-disable-form', 'submit', (event) => { event.preventDefault(); disableTotp().catch(reportError); });
+  on('ops-user-create-form', 'submit', (event) => { event.preventDefault(); createUser().catch(reportError); });
 }

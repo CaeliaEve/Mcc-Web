@@ -150,12 +150,12 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
         )
 
     async def handle_notifications_get(request: web.Request) -> web.Response:
-        if (err := ctx.require_auth(request)) is not None:
+        if (err := ctx.require_auth(request, role="admin")) is not None:
             return err
         return web.json_response(notify_mgr.get_snapshot(), headers={"Cache-Control": "no-store"})
 
     async def handle_notifications_create(request: web.Request) -> web.Response:
-        if (err := ctx.require_auth(request, csrf=True)) is not None:
+        if (err := ctx.require_auth(request, csrf=True, role="admin")) is not None:
             return err
         body, error = await ctx.parse_json_dict(request)
         if error is not None:
@@ -176,7 +176,7 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
         )
 
     async def handle_notifications_update(request: web.Request) -> web.Response:
-        if (err := ctx.require_auth(request, csrf=True)) is not None:
+        if (err := ctx.require_auth(request, csrf=True, role="admin")) is not None:
             return err
         ch_id = request.match_info["id"]
         body, error = await ctx.parse_json_dict(request)
@@ -198,7 +198,7 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
         return web.json_response({"status": "ok", "channel": channel}, headers={"Cache-Control": "no-store"})
 
     async def handle_notifications_delete(request: web.Request) -> web.Response:
-        if (err := ctx.require_auth(request, csrf=True)) is not None:
+        if (err := ctx.require_auth(request, csrf=True, role="admin")) is not None:
             return err
         ch_id = request.match_info["id"]
         if not notify_mgr.delete_channel(ch_id):
@@ -212,7 +212,7 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
         return web.json_response({"status": "ok"}, headers={"Cache-Control": "no-store"})
 
     async def handle_notifications_test(request: web.Request) -> web.Response:
-        if (err := ctx.require_auth(request, csrf=True)) is not None:
+        if (err := ctx.require_auth(request, csrf=True, role="admin")) is not None:
             return err
         ch_id = request.match_info["id"]
         result = await notify_mgr.send_test(ch_id)
@@ -224,7 +224,7 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
         )
 
     async def handle_audit_list(request: web.Request) -> web.Response:
-        if (err := ctx.require_auth(request)) is not None:
+        if (err := ctx.require_auth(request, role="admin")) is not None:
             return err
         raw_limit = request.query.get("limit", "100")
         if not re.fullmatch(r"[+-]?[0-9]+", raw_limit):
@@ -238,7 +238,7 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
         return web.json_response({"entries": entries}, headers={"Cache-Control": "no-store"})
 
     async def handle_backup_export(request: web.Request) -> web.Response:
-        if (err := ctx.require_auth(request, csrf=True)) is not None:
+        if (err := ctx.require_auth(request, csrf=True, role="admin")) is not None:
             return err
         body, error = await ctx.parse_json_dict(request, allow_empty=True)
         if error is not None:
@@ -276,7 +276,7 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
         return web.json_response(bundle, headers={"Cache-Control": "no-store"})
 
     async def handle_backup_import(request: web.Request) -> web.Response:
-        if (err := ctx.require_auth(request, csrf=True)) is not None:
+        if (err := ctx.require_auth(request, csrf=True, role="admin")) is not None:
             return err
         body, error = await ctx.parse_json_dict(request)
         if error is not None:

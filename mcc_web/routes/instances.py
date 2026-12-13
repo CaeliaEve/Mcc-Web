@@ -29,7 +29,7 @@ from ..gtnh.client import (
     empty_telemetry_snapshot,
     ping_minecraft_server,
 )
-from ..gtnh.network import get_mc_egress_status
+from ..gtnh.network import get_mc_egress_status, list_proxy_pool, validate_proxy_alias
 from ..instances import (
     SAFE_ID_PATTERN,
     VALID_ACCOUNT_TYPES,
@@ -57,12 +57,13 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
     block_keeper_defaults = DEFAULT_AFK_CONFIG["block_keeper"]
 
     async def handle_status(request: web.Request) -> web.Response:
-        if (err := ctx.require_auth(request)) is not None:
+        inst_id = request.query.get("instance", "default")
+        if (err := ctx.require_auth(request, instance_id=inst_id)) is not None:
             return err
-        pm, not_found = ctx.get_instance_or_404(request.query.get("instance", "default"))
+        pm, not_found = ctx.get_instance_or_404(inst_id)
         if not_found is not None:
             return not_found
-        return web.json_response(pm.get_status())
+        return web.json_response(ctx.redact_for_principal(pm.get_status(), ctx.auth_principal(request)))
 
     async def _handle_instance_lifecycle(request: web.Request, inst_id: str, *, start: bool) -> web.Response:
         body, error = await ctx.instance_post_body(request, inst_id, allow_empty=True)
@@ -95,7 +96,7 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
         return await _handle_instance_lifecycle(request, "default", start=False)
 
     async def _handle_command(request: web.Request, inst_id: str) -> web.Response:
-        body, error = await ctx.instance_post_body(request, inst_id)
+        body, error = await ctx.instance_post_body(request, inst_id, mc_write=True)
         if error is not None:
             return error
         assert body is not None
@@ -119,10 +120,14 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
     async def handle_list_instances(request: web.Request) -> web.Response:
         if (err := ctx.require_auth(request)) is not None:
             return err
-        return web.json_response(instance_mgr.list_instances())
+        principal = ctx.auth_principal(request)
+        items = instance_mgr.list_instances()
+        if principal is not None and not principal.is_admin:
+            items = [it for it in items if principal.can_access_instance(it["id"])]
+        return web.json_response(items)
 
     async def handle_create_instance(request: web.Request) -> web.Response:
-        if (err := ctx.require_auth(request, csrf=True)) is not None:
+        if (err := ctx.require_auth(request, csrf=True, role="admin")) is not None:
             return err
         body, error = await ctx.parse_json_dict(request)
         if error is not None:
@@ -181,6 +186,7 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
         try:
             raw_auth_url = body.get("auth_server_url") or body.get("auth_url") or ""
             auth_server_url = resolve_auth_server_url(account_type, str(raw_auth_url))
+            proxy_alias = validate_proxy_alias(body.get("proxy_alias"))
             if vending_coords is not None:
                 validate_vending_coords(vending_coords)
             async with instance_mgr.get_instance_lock(inst_id):
@@ -198,13 +204,13 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
                     auth_server_url=auth_server_url,
                     mode=mode,
                     vending_coords=vending_coords,
+                    proxy_alias=proxy_alias,
                 )
                 new_pm = instance_mgr.get_instance(inst_id)
                 if new_pm is not None:
                     ctx.bind_proc_broadcast(inst_id, new_pm)
                 data = info.to_dict()
-                for session in ws_clients.values():
-                    session.enqueue({"type": "instance_created", "instance": inst_id, "data": data})
+                ctx.broadcast_all_sessions({"type": "instance_created", "instance": inst_id, "data": data})
         except ValueError as exc:
             return web.json_response({"error": str(exc)}, status=400)
         ctx.audit(
@@ -231,7 +237,7 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
 
     async def handle_instance_update(request: web.Request) -> web.Response:
         inst_id = request.match_info["id"]
-        body, error = await ctx.instance_post_body(request, inst_id)
+        body, error = await ctx.instance_post_body(request, inst_id, role="admin")
         if error is not None:
             return error
         assert body is not None
@@ -256,6 +262,8 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
             kwargs["password"] = body.get("password", body.get("account_password"))
         if "auth_server_url" in body or "auth_url" in body:
             kwargs["auth_server_url"] = body.get("auth_server_url", body.get("auth_url"))
+        if "proxy_alias" in body:
+            kwargs["proxy_alias"] = body.get("proxy_alias")
         if "new_pin" in body:
             kwargs["new_pin"] = body.get("new_pin")
         for bflag in ("clear_pin", "reset_vending_on_server_change", "reconnect"):
@@ -270,8 +278,7 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
             return web.json_response({"error": str(exc)}, status=400)
         if result is None:
             return web.json_response({"error": "Instance not found"}, status=404)
-        for session in ws_clients.values():
-            session.enqueue({"type": "instance_updated", "instance": inst_id, "data": result["instance"]})
+        ctx.broadcast_all_sessions({"type": "instance_updated", "instance": inst_id, "data": result["instance"]})
         ctx.audit(
             "instance.update",
             instance=inst_id,
@@ -286,7 +293,7 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
 
     async def handle_instance_delete(request: web.Request) -> web.Response:
         inst_id = request.match_info["id"]
-        body, error = await ctx.instance_post_body(request, inst_id, allow_empty=True)
+        body, error = await ctx.instance_post_body(request, inst_id, allow_empty=True, role="admin")
         if error is not None:
             return error
         assert body is not None
@@ -317,9 +324,9 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
         return web.json_response({"success": True})
 
     async def handle_get_config(request: web.Request) -> web.Response:
-        if (err := ctx.require_auth(request)) is not None:
-            return err
         inst_id = request.match_info.get("id", request.query.get("instance", "default"))
+        if (err := ctx.require_auth(request, instance_id=inst_id)) is not None:
+            return err
         settings = instance_mgr.get_instance_config(inst_id, config_mgr)
         if settings is None:
             return web.json_response({"error": "Instance not found"}, status=404)
@@ -411,9 +418,9 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
         return web.json_response(res)
 
     async def handle_instance_afk_get(request: web.Request) -> web.Response:
-        if (err := ctx.require_auth(request)) is not None:
-            return err
         inst_id = request.match_info["id"]
+        if (err := ctx.require_auth(request, instance_id=inst_id)) is not None:
+            return err
         pm, not_found = ctx.get_instance_or_404(inst_id)
         if not_found is not None:
             return not_found
@@ -435,7 +442,7 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
 
     async def handle_instance_block_interact(request: web.Request) -> web.Response:
         inst_id = request.match_info["id"]
-        body, error = await ctx.instance_post_body(request, inst_id, allow_empty=True)
+        body, error = await ctx.instance_post_body(request, inst_id, allow_empty=True, mc_write=True)
         if error is not None:
             return error
         assert body is not None
@@ -463,9 +470,10 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
         return web.json_response(res, status=400 if res.get("status") == "error" else 200)
 
     async def handle_instance_telemetry(request: web.Request) -> web.Response:
-        if (err := ctx.require_auth(request)) is not None:
+        inst_id = request.match_info["id"]
+        if (err := ctx.require_auth(request, instance_id=inst_id)) is not None:
             return err
-        pm, not_found = ctx.get_instance_or_404(request.match_info["id"])
+        pm, not_found = ctx.get_instance_or_404(inst_id)
         if not_found is not None:
             return not_found
         snap = (
@@ -473,11 +481,14 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
             if callable(getattr(pm, "telemetry_snapshot", None))
             else empty_telemetry_snapshot()
         )
-        return web.json_response(snap, headers={"Cache-Control": "no-store"})
+        return web.json_response(
+            ctx.redact_for_principal(snap, ctx.auth_principal(request)),
+            headers={"Cache-Control": "no-store"},
+        )
 
     async def handle_instance_respawn(request: web.Request) -> web.Response:
         inst_id = request.match_info["id"]
-        body, error = await ctx.instance_post_body(request, inst_id, allow_empty=True)
+        body, error = await ctx.instance_post_body(request, inst_id, allow_empty=True, mc_write=True)
         if error is not None:
             return error
         assert body is not None
@@ -508,11 +519,13 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
         if (err := ctx.require_auth(request)) is not None:
             return err
         mc_status = get_mc_egress_status()
+        pool = list_proxy_pool()
         return web.json_response(
             {
                 "ok": True,
                 **mc_status,
-                "mc": mc_status,
+                "proxy_pool": pool,
+                "mc": {**mc_status, "proxy_pool": pool},
                 "auth": get_auth_egress_status(),
                 "notifications": get_network_status(),
             },
@@ -520,7 +533,7 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
         )
 
     async def handle_ping(request: web.Request) -> web.Response:
-        if (err := ctx.require_auth(request, csrf=True)) is not None:
+        if (err := ctx.require_auth(request, csrf=True, write=True)) is not None:
             return err
         body, error = await ctx.parse_json_dict(request)
         if error is not None:
@@ -534,6 +547,7 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
         try:
             host, port = parse_server_address(raw_host, raw_port)
             forge = bool_field(body, "forge", default=True)
+            proxy_alias = validate_proxy_alias(body.get("proxy_alias"))
             timeout = float(_finite_number(body.get("timeout", 10.0), "timeout"))
             if not 0.2 <= timeout <= 30.0:
                 raise ValueError("timeout must be between 0.2 and 30.0")
@@ -544,9 +558,10 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
         try:
-            result = await ping_minecraft_server(
-                host, port, forge=forge, timeout=timeout, explicit_port=explicit_port,
-            )
+            ping_kw: dict[str, Any] = {"forge": forge, "timeout": timeout, "explicit_port": explicit_port}
+            if proxy_alias:
+                ping_kw["proxy_alias"] = proxy_alias
+            result = await ping_minecraft_server(host, port, **ping_kw)
         except _PING_ERRORS as exc:
             return web.json_response(
                 {"ok": False, "error": f"Server ping failed ({type(exc).__name__}): {exc}"},
@@ -556,15 +571,16 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
         return web.json_response({"ok": True, **result}, headers={"Cache-Control": "no-store"})
 
     async def handle_instance_ping(request: web.Request) -> web.Response:
-        if (err := ctx.require_auth(request)) is not None:
-            return err
         inst_id = request.match_info["id"]
+        if (err := ctx.require_auth(request, instance_id=inst_id)) is not None:
+            return err
         meta = instance_mgr.instances_meta.get(inst_id)
         pm = instance_mgr.get_instance(inst_id)
         if meta is None or pm is None:
             return web.json_response({"error": "Instance not found"}, status=404)
 
         host, port = instance_mgr._saved_server_address(meta)
+        inst_proxy_alias = str(meta.get("proxy_alias", "") or "")
         try:
             forge = parse_query_bool(request.query.get("forge"), bool(getattr(pm, "forge", True)))
             raw_timeout = request.query.get("timeout")
@@ -575,7 +591,10 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
             return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
         try:
-            result = await ping_minecraft_server(host, port, forge=forge, timeout=timeout)
+            ping_kw: dict[str, Any] = {"forge": forge, "timeout": timeout}
+            if inst_proxy_alias:
+                ping_kw["proxy_alias"] = inst_proxy_alias
+            result = await ping_minecraft_server(host, port, **ping_kw)
         except _PING_ERRORS as exc:
             return web.json_response(
                 {"ok": False, "error": f"Server ping failed ({type(exc).__name__}): {exc}"},
@@ -596,9 +615,10 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
         )
 
     async def handle_instance_packet_tap_get(request: web.Request) -> web.Response:
-        if (err := ctx.require_auth(request)) is not None:
+        inst_id = request.match_info["id"]
+        if (err := ctx.require_auth(request, instance_id=inst_id)) is not None:
             return err
-        pm, not_found = ctx.get_instance_or_404(request.match_info["id"])
+        pm, not_found = ctx.get_instance_or_404(inst_id)
         if not_found is not None:
             return not_found
 
@@ -653,9 +673,10 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
         return web.json_response({"ok": True, "stats": stats}, headers={"Cache-Control": "no-store"})
 
     async def handle_instance_waypoints_get(request: web.Request) -> web.Response:
-        if (err := ctx.require_auth(request)) is not None:
+        inst_id = request.match_info["id"]
+        if (err := ctx.require_auth(request, instance_id=inst_id)) is not None:
             return err
-        pm, not_found = ctx.get_instance_or_404(request.match_info["id"])
+        pm, not_found = ctx.get_instance_or_404(inst_id)
         if not_found is not None:
             return not_found
 
@@ -672,10 +693,12 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
             if callable(getattr(pm, "current_position_snapshot", None))
             else None
         )
+        principal = ctx.auth_principal(request)
+        seed_val = None if (principal is not None and principal.role == "viewer") else getattr(pm, "known_seed", None)
         return web.json_response(
             {
                 "waypoints": items,
-                "known_seed": getattr(pm, "known_seed", None),
+                "known_seed": seed_val,
                 "current_pos": current_pos,
             },
             headers={"Cache-Control": "no-store"},
@@ -782,7 +805,7 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
         return web.json_response({"ok": True, "deleted": wp_id}, headers={"Cache-Control": "no-store"})
 
     async def handle_device_interact(request: web.Request) -> web.Response:
-        body, error = await ctx.instance_post_body(request, "default", allow_empty=True)
+        body, error = await ctx.instance_post_body(request, "default", allow_empty=True, mc_write=True)
         if error is not None:
             return error
         assert body is not None
@@ -808,7 +831,7 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
         return web.json_response(res, status=200)
 
     async def handle_get_device_config(request: web.Request) -> web.Response:
-        if (err := ctx.require_auth(request)) is not None:
+        if (err := ctx.require_auth(request, instance_id="default")) is not None:
             return err
         return web.json_response({
             "config": config_mgr.get_device_keeper_config(),
@@ -825,7 +848,7 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
         })
 
     async def handle_device_status(request: web.Request) -> web.Response:
-        if (err := ctx.require_auth(request)) is not None:
+        if (err := ctx.require_auth(request, instance_id="default")) is not None:
             return err
         return web.json_response({
             "last_gui_status": ctx.proc_mgr.last_gui_status,
@@ -833,7 +856,7 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
         })
 
     async def handle_radar_status(request: web.Request) -> web.Response:
-        if (err := ctx.require_auth(request)) is not None:
+        if (err := ctx.require_auth(request, instance_id="default")) is not None:
             return err
         radar_cfg = config_mgr.get_radar_config()
         try:
@@ -852,7 +875,7 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
         })
 
     async def handle_radar_interact(request: web.Request) -> web.Response:
-        body, error = await ctx.instance_post_body(request, "default", allow_empty=True)
+        body, error = await ctx.instance_post_body(request, "default", allow_empty=True, mc_write=True)
         if error is not None:
             return error
         assert body is not None

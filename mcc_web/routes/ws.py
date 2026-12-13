@@ -434,16 +434,20 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
         ctx.notify_mgr.set_command_handler(build_telegram_command_handler(ctx))
 
     async def handle_ws(request: web.Request) -> web.StreamResponse:
-        if not ctx.check_auth(request):
+        principal = ctx.auth_principal(request)
+        if principal is None:
             return web.Response(status=401, text="Unauthorized WebSocket")
         if not _check_cookie_origin(request):
             return web.Response(status=403, text="Cross-origin WebSocket rejected")
+
+        inst_id = request.query.get("instance", "default")
+        if not principal.can_access_instance(inst_id):
+            return web.Response(status=403, text="Forbidden WebSocket instance")
 
         ws = web.WebSocketResponse(heartbeat=20.0, timeout=2.0, max_msg_size=64 * 1024)
         _set_security_headers(ws)
         await ws.prepare(request)
 
-        inst_id = request.query.get("instance", "default")
         pm = instance_mgr.get_instance(inst_id)
         if not ctx.check_auth(request):
             await ws.close(code=4401, message=b"Session expired or revoked", drain=False)
@@ -496,7 +500,19 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
                 current = data.get("instance", session.instance)
                 if action == "switch_instance":
                     target = data.get("target_instance", data.get("instance_id", current))
-                    pm = instance_mgr.get_instance(target) if isinstance(target, str) else None
+                    cur_principal = config_mgr.resolve_token(session.token)
+                    if cur_principal is None:
+                        session.close(4401, b"Session expired or revoked")
+                        break
+                    if not isinstance(target, str) or not cur_principal.can_access_instance(target):
+                        session.enqueue({
+                            "type": "error",
+                            "instance": target if isinstance(target, str) else None,
+                            "code": "forbidden",
+                            "error": "Forbidden: instance access denied",
+                        })
+                        continue
+                    pm = instance_mgr.get_instance(target)
                     if pm is None:
                         unknown_instance(target)
                         continue
@@ -510,18 +526,50 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
                     if isinstance(raw_tab, str) and raw_tab.strip():
                         session.active_tab = raw_tab.strip()
                     target_id = data.get("instance", session.instance)
-                    pm = instance_mgr.get_instance(target_id) if isinstance(target_id, str) else None
+                    cur_principal = config_mgr.resolve_token(session.token)
+                    if cur_principal is None or not isinstance(target_id, str) or not cur_principal.can_access_instance(target_id):
+                        session.enqueue({"type": "error", "code": "forbidden", "error": "Forbidden"})
+                        continue
+                    pm = instance_mgr.get_instance(target_id)
                     if pm is None:
                         unknown_instance(target_id)
                         continue
                     ctx.enqueue_view_snapshot(session, target_id, pm, session.active_tab)
                 elif action in ("get_status", "send"):
-                    pm = instance_mgr.get_instance(current) if isinstance(current, str) else None
+                    cur_principal = config_mgr.resolve_token(session.token)
+                    if cur_principal is None:
+                        session.close(4401, b"Session expired or revoked")
+                        break
+                    if not isinstance(current, str) or not cur_principal.can_access_instance(current):
+                        session.enqueue({"type": "error", "code": "forbidden", "error": "Forbidden"})
+                        continue
+                    pm = instance_mgr.get_instance(current)
                     if pm is None:
                         unknown_instance(current)
                         continue
                     if action == "get_status":
-                        session.enqueue({"type": "status", "instance": current, "data": pm.get_status()})
+                        session.enqueue({
+                            "type": "status",
+                            "instance": current,
+                            "data": ctx.redact_for_principal(pm.get_status(), cur_principal),
+                        })
+                        continue
+                    if not cur_principal.can_write:
+                        session.enqueue({
+                            "type": "error",
+                            "instance": current,
+                            "code": "forbidden",
+                            "error": "Forbidden: read-only viewer role",
+                        })
+                        continue
+                    allowed_rl, _ = ctx.rate_limiter.check_mc_write(session.token_hash, current)
+                    if not allowed_rl:
+                        session.enqueue({
+                            "type": "error",
+                            "instance": current,
+                            "code": "rate_limited",
+                            "error": "Rate limit exceeded for game actions",
+                        })
                         continue
                     command = data.get("command")
                     if not isinstance(command, str) or not command.strip():

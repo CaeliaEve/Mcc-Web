@@ -15,7 +15,7 @@ import { configureWsHandlers } from '../core/ws.mjs';
 import {
   authPrompts, cancelAuth, cancelPassword, changePassword, checkSession,
   configureAuthHooks, copyDeviceCode, login, logout, openAuth, openPassword,
-  receiveAuthPrompt, renderAuthPrompt, requireLogin,
+  receiveAuthPrompt, renderAuthPrompt, requireLogin, resetAuthTotpStep,
 } from './auth.mjs';
 import {
   appendLogs, clearActiveConsole, clearConsole, commandKey,
@@ -161,6 +161,7 @@ function bindControls() {
   click(['btn-close-drawer', 'drawer-backdrop'], () => setDrawer(false));
   click(['btn-relogin', 'drawer-btn-auth'], () => { setDrawer(false); openAuth(); });
   click(['btn-close-auth'], cancelAuth);
+  click(['btn-auth-totp-back'], () => { resetAuthTotpStep(); text('auth-error', ''); $('password-input').focus(); });
   click(['btn-change-password', 'drawer-btn-change-password', 'btn-warning-change-password'], openPassword);
   click(['btn-close-password'], cancelPassword);
   click(['btn-brand-about', 'btn-open-about', 'drawer-btn-about'], openAbout);

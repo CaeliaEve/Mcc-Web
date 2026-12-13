@@ -22,7 +22,7 @@ from .auth import (
 )
 from .catalog import ItemCatalog
 from .inventory import InventoryManager, validate_click_container_args, validate_open_container_args
-from .network import open_proxied_connection, resolve_minecraft_srv
+from .network import open_proxied_connection, resolve_minecraft_srv, validate_proxy_alias
 from .packet_tap import PacketTap, _format_packet_hex, record_malformed_packet
 from .protocol import (
     HANDSHAKE_C2S_HANDSHAKE, LOGIN_C2S_ENCRYPTION_RESPONSE, LOGIN_C2S_START,
@@ -118,7 +118,7 @@ class GtnhClient:
         on_player_resolved: Callable[[str], None] | None = None, mode: str = "gtnh_interactive",
         afk_config: dict[str, Any] | None = None, max_retries: int = -1,
         ignore_kick: bool = True, cfg_manager: Any = None, shared_store: SharedServerStore | None = None,
-        slp_gate: bool | None = None,
+        slp_gate: bool | None = None, proxy_alias: str = "",
     ) -> None:
         if mode not in VALID_MODES:
             raise ValueError(f"Invalid mode: {mode!r}")
@@ -172,6 +172,7 @@ class GtnhClient:
         self._shared_data, self._shared_server_key = None, None
         self._resolved_server_key: tuple[str, int] | None = None
         self._slp_gate: bool | None = None if slp_gate is None else bool(slp_gate)
+        self.proxy_alias: str = validate_proxy_alias(proxy_alias)
         self._backoff_failures: int = 0
         self._start_delay: float = 0.0
         self.account_type, self._login_name, self._password, self.authlib_server = (
@@ -560,7 +561,7 @@ class GtnhClient:
         *,
         server_host: str, server_port: int, account_type: str, login: str,
         password: str | None = None, authlib_server: str = "", player: str | None = None,
-        reset_vending: bool = False, clear_ms_token: bool = False,
+        reset_vending: bool = False, clear_ms_token: bool = False, proxy_alias: str | None = None,
     ) -> None:
         server_changed = (
             make_server_key(self.server_host, self.server_port)
@@ -604,6 +605,8 @@ class GtnhClient:
         self._login_name = login
         if password is not None:
             self._password = password
+        if proxy_alias is not None:
+            self.proxy_alias = validate_proxy_alias(proxy_alias)
         self.authlib_server = authlib_server
         if player is not None and not is_live:
             self.player = player
@@ -916,7 +919,10 @@ class GtnhClient:
 
     async def _query_server_mod_list_once(self) -> dict[str, str]:
         ping_timeout = min(max(self.connect_timeout, 10.0), 15.0)
-        result = await ping_minecraft_server(self.server_host, self.server_port, forge=self.forge, timeout=ping_timeout)
+        kw: dict[str, Any] = {"forge": self.forge, "timeout": ping_timeout}
+        if self.proxy_alias:
+            kw["proxy_alias"] = self.proxy_alias
+        result = await ping_minecraft_server(self.server_host, self.server_port, **kw)
         modinfo = result.get("modinfo")
         mods = modinfo.get("mods") if isinstance(modinfo, dict) else None
         return dict(mods) if isinstance(mods, dict) else {}
@@ -948,7 +954,7 @@ class GtnhClient:
                 host=self.server_host, port=self.server_port, forge=self.forge,
                 timeout=min(5.0, max(1.0, self.connect_timeout)), ping_fn=ping_minecraft_server,
                 client_mods=self.client_mods, load_cached=self._load_cached_mod_list,
-                save_cached=self._save_cached_mod_list, log_fn=self._log,
+                save_cached=self._save_cached_mod_list, log_fn=self._log, proxy_alias=self.proxy_alias,
             )
 
         self._state = "authenticating"
@@ -984,9 +990,10 @@ class GtnhClient:
             self._log(f"Loaded {len(self._handshake_mods)} Forge mods from {source}.")
         self._update_item_format(self._handshake_mods)
 
-        reader, writer = await open_proxied_connection(
-            resolved_host, resolved_port, connect_timeout=self.connect_timeout,
-        )
+        conn_kw: dict[str, Any] = {"connect_timeout": self.connect_timeout}
+        if self.proxy_alias:
+            conn_kw["proxy_alias"] = self.proxy_alias
+        reader, writer = await open_proxied_connection(resolved_host, resolved_port, **conn_kw)
         _configure_socket(writer)
         self._log(f"Connected to {self.target_server}, logging in as {auth.username}...")
         stream = self._stream = PacketStream(reader, writer, max_packet_size=LOGIN_MAX_PACKET_SIZE)

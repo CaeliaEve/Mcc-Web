@@ -359,7 +359,7 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
         catalog["preset_name"] = preset["name"] if preset else None
         return web.json_response(catalog, headers={"Cache-Control": "no-store"})
 
-    @gtnh_post(allow_empty=True, allow_afk=True)
+    @gtnh_post(allow_empty=True, allow_afk=True, rate_limit=False)
     async def handle_quests_bind_choice_preset(
         _pm: GtnhClient, body: dict[str, Any], inst_id: str
     ) -> Optional[dict[str, Any]]:
@@ -412,7 +412,7 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
         )
 
     async def handle_choice_presets_create(request: web.Request) -> web.Response:
-        if (err := ctx.require_auth(request, csrf=True)) is not None:
+        if (err := ctx.require_auth(request, csrf=True, role="admin")) is not None:
             return err
         body, error = await ctx.parse_json_dict(request)
         if error is not None:
@@ -435,7 +435,7 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
         return web.json_response({"preset": preset}, headers={"Cache-Control": "no-store"})
 
     async def handle_choice_presets_update(request: web.Request) -> web.Response:
-        if (err := ctx.require_auth(request, csrf=True)) is not None:
+        if (err := ctx.require_auth(request, csrf=True, role="admin")) is not None:
             return err
         body, error = await ctx.parse_json_dict(request)
         if error is not None:
@@ -450,7 +450,7 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
         return web.json_response({"status": "ok", "preset": preset}, headers={"Cache-Control": "no-store"})
 
     async def handle_choice_presets_delete(request: web.Request) -> web.Response:
-        if (err := ctx.require_auth(request, csrf=True)) is not None:
+        if (err := ctx.require_auth(request, csrf=True, role="admin")) is not None:
             return err
         preset_id = request.match_info["preset_id"]
         if not choice_presets.delete_preset(preset_id):
@@ -466,7 +466,7 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
         )
 
     async def handle_choice_presets_set_entry(request: web.Request) -> web.Response:
-        if (err := ctx.require_auth(request, csrf=True)) is not None:
+        if (err := ctx.require_auth(request, csrf=True, role="admin")) is not None:
             return err
         body, error = await ctx.parse_json_dict(request)
         if error is not None:
@@ -500,7 +500,7 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
         return web.json_response({"status": "ok", "preset": preset}, headers={"Cache-Control": "no-store"})
 
     async def handle_choice_presets_delete_entry(request: web.Request) -> web.Response:
-        if (err := ctx.require_auth(request, csrf=True)) is not None:
+        if (err := ctx.require_auth(request, csrf=True, role="admin")) is not None:
             return err
         body, error = await ctx.parse_json_dict(request)
         if error is not None:
@@ -526,7 +526,7 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
         return web.json_response(exported, headers={"Cache-Control": "no-store"})
 
     async def handle_choice_presets_import(request: web.Request) -> web.Response:
-        if (err := ctx.require_auth(request, csrf=True)) is not None:
+        if (err := ctx.require_auth(request, csrf=True, role="admin")) is not None:
             return err
         body, error = await ctx.parse_json_dict(request)
         if error is not None:
@@ -565,7 +565,7 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
             )
         )
 
-    @gtnh_post(allow_afk=True)
+    @gtnh_post(allow_afk=True, rate_limit=False)
     async def handle_vending_coords(
         pm: GtnhClient, body: dict[str, Any], inst_id: str
     ) -> Optional[dict[str, Any]]:
@@ -644,7 +644,7 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
         assert pm is not None
         return web.json_response({"ok": True, **pm.vending.get_auto_buy_status()})
 
-    @gtnh_post(allow_afk=True)
+    @gtnh_post(allow_afk=True, rate_limit=False)
     async def handle_vending_auto_buy_save(
         pm: GtnhClient, body: dict[str, Any], inst_id: str
     ) -> Optional[dict[str, Any]]:

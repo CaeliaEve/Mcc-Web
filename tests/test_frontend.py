@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 
 from aiohttp.test_utils import AioHTTPTestCase
 
+import mcc_web
 from mcc_web.config import ConfigManager
 from mcc_web.gtnh.client import GtnhClient
 from mcc_web.instances import MultiInstanceManager
@@ -1205,8 +1206,9 @@ class TestFrontend(AioHTTPTestCase):
         index = IndexMarkup(html)
 
         # 1. Version badges & modal placement invariants
-        self.assertIn('<span class="mc-badge">v0.6.0</span>', html)
-        self.assertIn('<span class="mc-about-tag">v0.6.0</span>', html)
+        expected_ver = f"v{mcc_web.__version__}"
+        self.assertIn(f'<span class="mc-badge">{expected_ver}</span>', html)
+        self.assertIn(f'<span class="mc-about-tag">{expected_ver}</span>', html)
         ops_id, wp_id, ptap_id, tooltip = (
             'id="ops-modal"', 'id="waypoints-modal"', 'id="packet-tap-modal"', 'id="mc-tooltip"',
         )
@@ -1243,7 +1245,7 @@ class TestFrontend(AioHTTPTestCase):
         # 3. API & WS contracts in app.js and gtnh_views.js
         for token in (
             "instanceUrl(id, '/ping')",
-            "apiFetch('/api/ping', { method: 'POST', body: { host, port } })",
+            "apiFetch('/api/ping', { method: 'POST', body:",
             "apiFetch('/api/network/egress')",
             "nearby_player",
             "nearby_players",
@@ -1534,3 +1536,76 @@ console.log('OK');
         )
         self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
         self.assertEqual(proc.stdout.strip(), "OK")
+
+    async def test_v07_phase4_security_governance_frontend_contracts(self):
+        html = await self._get_text("/")
+        app = await self._get_app_bundle()
+        i18n = await self._get_text(I18N_JS)
+        index = IndexMarkup(html)
+
+        for element_id in (
+            "top-role-badge",
+            "auth-username",
+            "auth-credentials-step",
+            "auth-totp-step",
+            "auth-totp-input",
+            "btn-auth-totp-back",
+            "btn-ops-tab-security",
+            "btn-ops-tab-users",
+            "ops-panel-security",
+            "ops-panel-users",
+            "ops-totp-badge",
+            "btn-ops-totp-setup",
+            "ops-totp-enable-form",
+            "ops-totp-qr",
+            "ops-totp-secret",
+            "ops-totp-enable-password",
+            "ops-totp-enable-code",
+            "btn-ops-totp-enable",
+            "ops-totp-recovery-box",
+            "ops-totp-recovery-list",
+            "ops-totp-disable-form",
+            "ops-totp-disable-code",
+            "btn-ops-totp-disable",
+            "ops-user-create-form",
+            "ops-user-username",
+            "ops-user-role",
+            "ops-user-password",
+            "ops-user-instances",
+            "ops-users-list",
+            "add-inst-proxy-alias",
+            "edit-inst-proxy-alias",
+        ):
+            with self.subTest(element_id=element_id):
+                self.assertIn(element_id, index.ids)
+
+        for token in (
+            "/api/auth/me",
+            "/api/auth/totp",
+            "/api/auth/totp/status",
+            "/api/auth/totp/setup",
+            "/api/auth/totp/enable",
+            "/api/auth/totp/disable",
+            "/api/users",
+            "DOMParser",
+            "proxy_pool",
+            "proxy_alias",
+        ):
+            with self.subTest(app_token=token):
+                self.assertIn(token, app)
+
+        for key in (
+            "auth.username",
+            "auth.totp_submit",
+            "ops.tab_security",
+            "ops.tab_users",
+            "sec.totp_setup_btn",
+            "sec.totp_disabled",
+            "rbac.create_btn",
+            "rbac.role_admin",
+            "rbac.role_operator",
+            "rbac.role_viewer",
+            "inst.proxy_alias",
+        ):
+            with self.subTest(i18n_key=key):
+                self.assertIn(f"'{key}'", i18n)

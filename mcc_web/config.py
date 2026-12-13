@@ -9,10 +9,19 @@ import math
 import tempfile
 import time
 from copy import deepcopy
+from dataclasses import dataclass
 from threading import RLock
 from typing import Dict, Any, Optional
 
 from mcc_web.gtnh.afk import DEFAULT_AFK_CONFIG, normalize_afk_config
+from mcc_web.totp import (
+    build_otpauth_uri,
+    generate_recovery_codes,
+    generate_totp_secret,
+    normalize_recovery_code,
+    render_qr_svg,
+    verify_totp,
+)
 
 DEFAULT_RADAR_CONFIG = {
     "enabled": False,
@@ -54,6 +63,61 @@ DEFAULT_WEB_CONFIG = {
 
 TOKEN_LIFETIME = 30 * 86400
 MAX_TOKENS = 50
+ROOT_USER_ID = "root"
+VALID_ROLES = ("admin", "operator", "viewer")
+USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9_.-]{2,32}$")
+
+
+@dataclass(frozen=True)
+class AuthPrincipal:
+    user_id: str
+    username: str
+    role: str
+    allowed_instances: tuple[str, ...]
+    totp_enabled: bool = False
+
+    @property
+    def is_admin(self) -> bool:
+        return self.role == "admin"
+
+    @property
+    def can_write(self) -> bool:
+        return self.role in ("admin", "operator")
+
+    def can_access_instance(self, inst_id: str) -> bool:
+        if self.is_admin or "*" in self.allowed_instances:
+            return True
+        return inst_id in self.allowed_instances
+
+    def to_public_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.user_id,
+            "username": self.username,
+            "role": self.role,
+            "allowed_instances": list(self.allowed_instances),
+            "totp_enabled": self.totp_enabled,
+        }
+
+
+def _normalize_allowed_instances(raw: Any, role: str) -> list[str]:
+    if role == "admin":
+        return ["*"]
+    if raw is None:
+        return ["*"]
+    if not isinstance(raw, list):
+        raise ValueError("allowed_instances must be a list of instance IDs")
+    cleaned: list[str] = []
+    for item in raw:
+        if not isinstance(item, str):
+            raise ValueError("allowed_instances entries must be strings")
+        val = item.strip()
+        if not val:
+            continue
+        if val == "*":
+            return ["*"]
+        if val not in cleaned:
+            cleaned.append(val)
+    return cleaned
 
 
 def _read_json_object(path: str) -> Optional[dict[str, Any]]:
@@ -299,7 +363,11 @@ def _active_tokens(tokens: Any, now: float) -> list[dict]:
                 isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest)
                 and isinstance(expiry, (int, float)) and now < expiry < math.inf
             ):
-                active.append({"hash": digest, "expires_at": expiry})
+                rec: dict[str, Any] = {"hash": digest, "expires_at": expiry}
+                uid = entry.get("user_id")
+                if isinstance(uid, str) and uid and uid != ROOT_USER_ID:
+                    rec["user_id"] = uid
+                active.append(rec)
     return active[-MAX_TOKENS:]
 
 
@@ -314,6 +382,7 @@ class ConfigManager:
         self.generated_initial_password: str | None = None
         self._write_lock = RLock()
         self._default_afk_path: str | None = None
+        self._pending_totp: dict[str, tuple[str, float]] = {}
         self.data = self._load_web_config()
 
     def _hash_pw(self, password: str, salt: Optional[str] = None, iterations: int = 200_000) -> str:
@@ -374,26 +443,395 @@ class ConfigManager:
     def verify_password(self, password: str) -> bool:
         return _verify_secret(password, self.data.get("password_hash"))
 
-    def create_token(self, *, expected_password_hash: Optional[str] = None) -> Optional[str]:
+    def _raw_users(self) -> list[dict[str, Any]]:
+        raw = self.data.get("users")
+        return [u for u in raw if isinstance(u, dict)] if isinstance(raw, list) else []
+
+    def _find_user_record(self, user_id: str) -> Optional[dict[str, Any]]:
+        for entry in self._raw_users():
+            if entry.get("id") == user_id:
+                return entry
+        return None
+
+    def _principal_for_user_id(self, user_id: str) -> Optional[AuthPrincipal]:
+        if not user_id or user_id == ROOT_USER_ID:
+            totp_cfg = self.data.get("totp")
+            return AuthPrincipal(
+                user_id=ROOT_USER_ID,
+                username="admin",
+                role="admin",
+                allowed_instances=("*",),
+                totp_enabled=bool(isinstance(totp_cfg, dict) and totp_cfg.get("enabled")),
+            )
+        user = self._find_user_record(user_id)
+        if user is None or user.get("disabled") is True:
+            return None
+        role = str(user.get("role", "viewer"))
+        if role not in VALID_ROLES:
+            role = "viewer"
+        allowed = tuple(
+            ["*"] if role == "admin" else [str(x) for x in (user.get("allowed_instances") or []) if isinstance(x, str)]
+        )
+        totp_cfg = user.get("totp")
+        return AuthPrincipal(
+            user_id=str(user["id"]),
+            username=str(user.get("username", user["id"])),
+            role=role,
+            allowed_instances=allowed,
+            totp_enabled=bool(isinstance(totp_cfg, dict) and totp_cfg.get("enabled")),
+        )
+
+    def has_multi_users(self) -> bool:
+        return bool(self._raw_users())
+
+    def get_principal(self, user_id: str) -> Optional[AuthPrincipal]:
+        with self._write_lock:
+            return self._principal_for_user_id(user_id)
+
+    def authenticate_user(self, username: Optional[str], password: str) -> Optional[AuthPrincipal]:
+        """Verify credentials for root admin (empty/'admin') or a configured team sub-user."""
+        clean_name = (username or "").strip()
+        with self._write_lock:
+            users = self._raw_users()
+            if clean_name:
+                for entry in users:
+                    if str(entry.get("username", "")).casefold() == clean_name.casefold():
+                        if entry.get("disabled") is True:
+                            return None
+                        stored_hash = entry.get("password_hash")
+                        user_id = str(entry["id"])
+                        break
+                else:
+                    if clean_name.casefold() != "admin":
+                        return None
+                    stored_hash = self.data.get("password_hash")
+                    user_id = ROOT_USER_ID
+            else:
+                stored_hash = self.data.get("password_hash")
+                user_id = ROOT_USER_ID
+        if user_id == ROOT_USER_ID:
+            if not self.verify_password(password):
+                return None
+        elif not _verify_secret(password, stored_hash):
+            return None
+        with self._write_lock:
+            return self._principal_for_user_id(user_id)
+
+    def verify_user_password(self, user_id: str, password: str) -> bool:
+        if not user_id or user_id == ROOT_USER_ID:
+            return self.verify_password(password)
+        with self._write_lock:
+            user = self._find_user_record(user_id)
+            stored = user.get("password_hash") if user and user.get("disabled") is not True else None
+        return _verify_secret(password, stored)
+
+    def set_user_password(self, user_id: str, new_password: str) -> bool:
+        if not user_id or user_id == ROOT_USER_ID:
+            return self.set_password(new_password)
+        new_hash = self._hash_pw(new_password)
+        with self._write_lock:
+            users = deepcopy(self._raw_users())
+            updated = False
+            for entry in users:
+                if entry.get("id") == user_id:
+                    entry["password_hash"] = new_hash
+                    updated = True
+                    break
+            if not updated:
+                return False
+            tokens = [
+                t for t in _active_tokens(self.data.get("tokens"), time.time())
+                if t.get("user_id", ROOT_USER_ID) != user_id
+            ]
+            self._commit(users=users, tokens=tokens)
+            return True
+
+    def create_token(
+        self,
+        *,
+        expected_password_hash: Optional[str] = None,
+        user_id: str = ROOT_USER_ID,
+    ) -> Optional[str]:
         with self._write_lock:
             if expected_password_hash is not None and expected_password_hash != self.data.get("password_hash"):
+                return None
+            if user_id != ROOT_USER_ID and self._principal_for_user_id(user_id) is None:
                 return None
             token = secrets.token_hex(24)
             now = time.time()
             tokens = _active_tokens(self.data.get("tokens"), now)
-            tokens.append({"hash": _token_digest(token), "expires_at": now + TOKEN_LIFETIME})
+            entry: dict[str, Any] = {"hash": _token_digest(token), "expires_at": now + TOKEN_LIFETIME}
+            if user_id and user_id != ROOT_USER_ID:
+                entry["user_id"] = user_id
+            tokens.append(entry)
             self._commit(tokens=tokens[-MAX_TOKENS:])
             return token
 
-    def validate_token(self, token: str) -> bool:
+    def resolve_token(self, token: str) -> Optional[AuthPrincipal]:
         with self._write_lock:
             tokens = _active_tokens(self.data.get("tokens"), time.time())
             if tokens != self.data.get("tokens"):
                 self._commit(tokens=tokens)
             if not token:
-                return False
+                return None
             digest = _token_digest(token)
-            return any(hmac.compare_digest(digest, entry["hash"]) for entry in tokens)
+            for entry in tokens:
+                if hmac.compare_digest(digest, entry["hash"]):
+                    return self._principal_for_user_id(str(entry.get("user_id") or ROOT_USER_ID))
+            return None
+
+    def validate_token(self, token: str) -> bool:
+        return self.resolve_token(token) is not None
+
+    def revoke_user_tokens(self, user_id: str) -> int:
+        with self._write_lock:
+            tokens = _active_tokens(self.data.get("tokens"), time.time())
+            remaining = [t for t in tokens if t.get("user_id", ROOT_USER_ID) != user_id]
+            removed = len(tokens) - len(remaining)
+            if remaining != self.data.get("tokens"):
+                self._commit(tokens=remaining)
+            return removed
+
+    def list_users(self) -> list[dict[str, Any]]:
+        with self._write_lock:
+            out: list[dict[str, Any]] = []
+            for entry in self._raw_users():
+                totp_cfg = entry.get("totp")
+                out.append({
+                    "id": str(entry.get("id", "")),
+                    "username": str(entry.get("username", "")),
+                    "role": str(entry.get("role", "viewer")),
+                    "allowed_instances": list(entry.get("allowed_instances") or []),
+                    "disabled": bool(entry.get("disabled", False)),
+                    "totp_enabled": bool(isinstance(totp_cfg, dict) and totp_cfg.get("enabled")),
+                    "created_at": entry.get("created_at"),
+                })
+            return out
+
+    def create_user(
+        self,
+        *,
+        username: str,
+        password: str,
+        role: str = "viewer",
+        allowed_instances: Any = None,
+    ) -> dict[str, Any]:
+        if not isinstance(username, str) or not USERNAME_PATTERN.fullmatch(username.strip()):
+            raise ValueError("username must be 2-32 chars of [A-Za-z0-9_.-]")
+        clean_user = username.strip()
+        if clean_user.casefold() == "admin":
+            raise ValueError("Username 'admin' is reserved for the root account")
+        if not isinstance(password, str) or not 8 <= len(password) <= 128:
+            raise ValueError("password must be 8-128 characters")
+        if not isinstance(role, str) or role not in VALID_ROLES:
+            raise ValueError(f"role must be one of {', '.join(VALID_ROLES)}")
+        norm_allowed = _normalize_allowed_instances(allowed_instances, role)
+        pw_hash = self._hash_pw(password)
+        with self._write_lock:
+            users = deepcopy(self._raw_users())
+            if any(str(u.get("username", "")).casefold() == clean_user.casefold() for u in users):
+                raise ValueError(f"User '{clean_user}' already exists")
+            user_id = f"u_{secrets.token_hex(6)}"
+            record = {
+                "id": user_id,
+                "username": clean_user,
+                "role": role,
+                "password_hash": pw_hash,
+                "allowed_instances": norm_allowed,
+                "disabled": False,
+                "totp": None,
+                "created_at": round(time.time(), 3),
+            }
+            users.append(record)
+            self._commit(users=users)
+            return {
+                "id": user_id,
+                "username": clean_user,
+                "role": role,
+                "allowed_instances": norm_allowed,
+                "disabled": False,
+                "totp_enabled": False,
+                "created_at": record["created_at"],
+            }
+
+    def update_user(
+        self,
+        user_id: str,
+        *,
+        role: Optional[str] = None,
+        allowed_instances: Any = None,
+        disabled: Optional[bool] = None,
+        password: Optional[str] = None,
+        reset_totp: bool = False,
+    ) -> Optional[dict[str, Any]]:
+        if role is not None and (not isinstance(role, str) or role not in VALID_ROLES):
+            raise ValueError(f"role must be one of {', '.join(VALID_ROLES)}")
+        if password is not None:
+            if not isinstance(password, str) or not 8 <= len(password) <= 128:
+                raise ValueError("password must be 8-128 characters")
+            new_pw_hash = self._hash_pw(password)
+        else:
+            new_pw_hash = None
+        with self._write_lock:
+            users = deepcopy(self._raw_users())
+            target = next((u for u in users if u.get("id") == user_id), None)
+            if target is None:
+                return None
+            next_role = role if role is not None else str(target.get("role", "viewer"))
+            target["role"] = next_role
+            if allowed_instances is not None or next_role == "admin":
+                target["allowed_instances"] = _normalize_allowed_instances(
+                    allowed_instances if allowed_instances is not None else target.get("allowed_instances"),
+                    next_role,
+                )
+            if disabled is not None:
+                target["disabled"] = bool(disabled)
+            if new_pw_hash is not None:
+                target["password_hash"] = new_pw_hash
+            if reset_totp:
+                target["totp"] = None
+                self._pending_totp.pop(user_id, None)
+            tokens = _active_tokens(self.data.get("tokens"), time.time())
+            if target.get("disabled") is True or new_pw_hash is not None:
+                tokens = [t for t in tokens if t.get("user_id", ROOT_USER_ID) != user_id]
+            self._commit(users=users, tokens=tokens)
+            totp_cfg = target.get("totp")
+            return {
+                "id": str(target["id"]),
+                "username": str(target["username"]),
+                "role": str(target["role"]),
+                "allowed_instances": list(target.get("allowed_instances") or []),
+                "disabled": bool(target.get("disabled", False)),
+                "totp_enabled": bool(isinstance(totp_cfg, dict) and totp_cfg.get("enabled")),
+                "created_at": target.get("created_at"),
+            }
+
+    def delete_user(self, user_id: str) -> bool:
+        if not user_id or user_id == ROOT_USER_ID:
+            return False
+        with self._write_lock:
+            users = self._raw_users()
+            remaining_users = [u for u in users if u.get("id") != user_id]
+            if len(remaining_users) == len(users):
+                return False
+            self._pending_totp.pop(user_id, None)
+            tokens = [
+                t for t in _active_tokens(self.data.get("tokens"), time.time())
+                if t.get("user_id", ROOT_USER_ID) != user_id
+            ]
+            self._commit(users=remaining_users, tokens=tokens)
+            return True
+
+    def _get_totp_record_locked(self, user_id: str) -> Optional[dict[str, Any]]:
+        if not user_id or user_id == ROOT_USER_ID:
+            rec = self.data.get("totp")
+            return rec if isinstance(rec, dict) else None
+        user = self._find_user_record(user_id)
+        if user is None:
+            return None
+        rec = user.get("totp")
+        return rec if isinstance(rec, dict) else None
+
+    def _set_totp_record_locked(self, user_id: str, totp_record: Optional[dict[str, Any]]) -> bool:
+        if not user_id or user_id == ROOT_USER_ID:
+            self._commit(totp=totp_record)
+            return True
+        users = deepcopy(self._raw_users())
+        for entry in users:
+            if entry.get("id") == user_id:
+                entry["totp"] = totp_record
+                self._commit(users=users)
+                return True
+        return False
+
+    def get_totp_status(self, user_id: str) -> dict[str, Any]:
+        with self._write_lock:
+            rec = self._get_totp_record_locked(user_id)
+            enabled = bool(rec and rec.get("enabled"))
+            remaining = len(rec.get("recovery_hashes") or []) if enabled and rec else 0
+            return {"enabled": enabled, "recovery_codes_remaining": remaining}
+
+    def begin_totp_setup(self, user_id: str, *, issuer: str = "MCC-web") -> Optional[dict[str, Any]]:
+        with self._write_lock:
+            principal = self._principal_for_user_id(user_id)
+            if principal is None:
+                return None
+            secret = generate_totp_secret()
+            self._pending_totp[user_id] = (secret, time.time() + 600.0)
+            uri = build_otpauth_uri(secret, principal.username, issuer=issuer)
+            svg = render_qr_svg(uri)
+            return {
+                "secret": secret,
+                "otpauth_uri": uri,
+                "qr_svg": svg,
+                "account": principal.username,
+            }
+
+    def enable_totp(self, user_id: str, code: str) -> Optional[list[str]]:
+        with self._write_lock:
+            pending = self._pending_totp.get(user_id)
+            if pending is None:
+                return None
+            secret, expires_at = pending
+            if time.time() > expires_at:
+                self._pending_totp.pop(user_id, None)
+                return None
+            ok, matched_step = verify_totp(secret, code)
+            if not ok or matched_step is None:
+                return None
+            recovery_codes = generate_recovery_codes(8)
+            recovery_hashes = [self._hash_pw(normalize_recovery_code(c)) for c in recovery_codes]
+            record = {
+                "enabled": True,
+                "secret": secret,
+                "last_step": matched_step,
+                "recovery_hashes": recovery_hashes,
+            }
+            if not self._set_totp_record_locked(user_id, record):
+                return None
+            self._pending_totp.pop(user_id, None)
+            return recovery_codes
+
+    def verify_user_totp_or_recovery(self, user_id: str, code: str) -> bool:
+        with self._write_lock:
+            rec = deepcopy(self._get_totp_record_locked(user_id))
+            if not rec or not rec.get("enabled") or not rec.get("secret"):
+                return False
+            secret = str(rec["secret"])
+            last_step = rec.get("last_step")
+            last_step_int = int(last_step) if isinstance(last_step, int) and not isinstance(last_step, bool) else None
+            ok, matched_step = verify_totp(secret, code, last_verified_step=last_step_int)
+            if ok and matched_step is not None:
+                rec["last_step"] = matched_step
+                self._set_totp_record_locked(user_id, rec)
+                return True
+            norm_recovery = normalize_recovery_code(code)
+            hashes = list(rec.get("recovery_hashes") or [])
+        # Verify PBKDF2 recovery codes outside lock, then atomically consume under lock.
+        matched_hash: Optional[str] = None
+        if len(norm_recovery) >= 8:
+            for stored in hashes:
+                if _verify_secret(norm_recovery, stored):
+                    matched_hash = stored
+                    break
+        if matched_hash is None:
+            return False
+        with self._write_lock:
+            rec = deepcopy(self._get_totp_record_locked(user_id))
+            if not rec or not rec.get("enabled"):
+                return False
+            current_hashes = list(rec.get("recovery_hashes") or [])
+            if matched_hash not in current_hashes:
+                return False
+            current_hashes.remove(matched_hash)
+            rec["recovery_hashes"] = current_hashes
+            self._set_totp_record_locked(user_id, rec)
+            return True
+
+    def disable_totp(self, user_id: str) -> bool:
+        with self._write_lock:
+            self._pending_totp.pop(user_id, None)
+            return self._set_totp_record_locked(user_id, None)
 
     def revoke_token(self, token: str) -> bool:
         with self._write_lock:

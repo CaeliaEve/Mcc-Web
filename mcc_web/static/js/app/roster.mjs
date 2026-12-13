@@ -4,8 +4,8 @@ import {
 } from '../core/dom.mjs';
 import { errorMessage, formatUptime, renderMcFormattedLine } from '../core/format.mjs';
 import {
-  abort, apiFetch, apiMutateWithPin, appState, getActiveInstance, gtnhTabs,
-  instanceUrl, instances, modeLabel, mutateWithPin, notifyViews, pins,
+  abort, apiFetch, apiMutateWithPin, appState, canWrite, getActiveInstance, gtnhTabs,
+  instanceUrl, instances, isAdmin, modeLabel, mutateWithPin, notifyViews, pins,
   playerName, renderPinBadge, reportError, run, serviceAddress, statusOf,
   tabs, updateTabBadges,
 } from '../core/api.mjs';
@@ -107,20 +107,22 @@ export function rosterCard(instance) {
     selectInstance(instance.id);
   });
   card.append(select);
-  const actions = create('div', 'mc-roster-actions');
-  const editBtn = create('button', 'mc-btn mc-btn-sm mc-roster-edit', t('sidebar.edit'));
-  editBtn.type = 'button';
-  editBtn.setAttribute('aria-label', t('inst.edit_aria', { name: instance.name }));
-  editBtn.addEventListener('click', () => openEditInstance(instance));
-  actions.append(editBtn);
-  if (instance.id !== 'default') {
-    const button = create('button', 'mc-btn mc-btn-sm mc-btn-danger mc-roster-delete', t('sidebar.delete'));
-    button.type = 'button';
-    button.setAttribute('aria-label', t('inst.delete_aria', { name: instance.name }));
-    button.addEventListener('click', run(() => deleteInstance(instance)));
-    actions.append(button);
+  if (isAdmin()) {
+    const actions = create('div', 'mc-roster-actions');
+    const editBtn = create('button', 'mc-btn mc-btn-sm mc-roster-edit', t('sidebar.edit'));
+    editBtn.type = 'button';
+    editBtn.setAttribute('aria-label', t('inst.edit_aria', { name: instance.name }));
+    editBtn.addEventListener('click', () => openEditInstance(instance));
+    actions.append(editBtn);
+    if (instance.id !== 'default') {
+      const button = create('button', 'mc-btn mc-btn-sm mc-btn-danger mc-roster-delete', t('sidebar.delete'));
+      button.type = 'button';
+      button.setAttribute('aria-label', t('inst.delete_aria', { name: instance.name }));
+      button.addEventListener('click', run(() => deleteInstance(instance)));
+      actions.append(button);
+    }
+    card.append(actions);
   }
-  card.append(actions);
   return card;
 }
 
@@ -172,8 +174,9 @@ export function renderActive() {
   renderUptime();
   renderPinBadge();
   const busy = state !== 'offline';
-  for (const id of ['btn-start', 'drawer-btn-start']) $(id).disabled = !instance || busy;
-  for (const id of ['btn-stop', 'drawer-btn-stop']) $(id).disabled = !instance || !busy || instance.state === 'stopping';
+  const writable = canWrite();
+  for (const id of ['btn-start', 'drawer-btn-start']) $(id).disabled = !instance || busy || !writable;
+  for (const id of ['btn-stop', 'drawer-btn-stop']) $(id).disabled = !instance || !busy || instance.state === 'stopping' || !writable;
   const pingBusy = Boolean(instance && pingStates.get(instance.id)?.busy);
   for (const id of ['btn-top-ping', 'btn-ping-instance', 'drawer-btn-ping']) {
     $(id).disabled = !instance || pingBusy;
@@ -183,7 +186,7 @@ export function renderActive() {
     for (const prefix of ['btn', 'drawer-btn']) {
       const button = $(`${prefix}-mode-${suffix}`);
       const selected = instance?.mode === value;
-      button.disabled = !instance;
+      button.disabled = !instance || !writable;
       button.classList.toggle('is-active', selected);
       button.setAttribute('aria-pressed', String(selected));
     }
@@ -194,7 +197,7 @@ export function renderActive() {
     $(`tab-${tab}`).title = locked ? t('tab.locked_gtnh_click') : '';
   }
   for (const id of ['btn-send', 'cmd-input']) {
-    $(id).disabled = !instance;
+    $(id).disabled = !instance || !writable;
   }
   renderAfkControls();
 }
@@ -546,10 +549,40 @@ export function updateAddFields() {
   $('group-add-inst-vending-coords').disabled = !showVending;
 }
 
+async function refreshProxyPoolOptions(prefix, selected = '') {
+  const wrap = $(`${prefix}-inst-proxy-wrap`);
+  const select = $(`${prefix}-inst-proxy-alias`);
+  if (!wrap || !select) return;
+  try {
+    const info = await apiFetch('/api/network/egress');
+    appState.proxyPool = Array.isArray(info?.proxy_pool) ? info.proxy_pool : [];
+  } catch (_) {
+    // Keep last known pool options if egress probe fails.
+  }
+  const pool = Array.isArray(appState.proxyPool) ? appState.proxyPool : [];
+  const opts = [create('option', '', t('inst.proxy_default'))];
+  opts[0].value = '';
+  for (const item of pool) {
+    const label = item.host ? `${item.alias} (${item.scheme}://${item.host})` : item.alias;
+    const opt = create('option', '', label);
+    opt.value = item.alias;
+    opts.push(opt);
+  }
+  if (selected && !pool.some((p) => p.alias === selected)) {
+    const fallback = create('option', '', `${selected} (?)`);
+    fallback.value = selected;
+    opts.push(fallback);
+  }
+  select.replaceChildren(...opts);
+  select.value = selected || '';
+  visible(`${prefix}-inst-proxy-wrap`, pool.length > 0 || Boolean(selected));
+}
+
 export function setAddInstance(open) {
   if (open) {
     setDrawer(false);
     addInstanceFocus = document.activeElement;
+    void refreshProxyPoolOptions('add', '');
   }
   addAutostartTouched = false;
   $('add-instance-form').reset();
@@ -586,6 +619,7 @@ export async function addInstance() {
     account_type: fields.get('account_type'),
     login: String(fields.get('login') ?? '').trim(),
     mode: fields.get('mode'),
+    proxy_alias: String(fields.get('proxy_alias') ?? '').trim(),
   };
   if (body.account_type !== 'microsoft' && !body.login) {
     const label = accountCopy(body.account_type).label;
@@ -712,6 +746,7 @@ export function openEditInstance(instance) {
   visible('edit-inst-reconnect-wrap', isRunning);
   $('edit-inst-reconnect').checked = isRunning;
   updateEditFields();
+  void refreshProxyPoolOptions('edit', instance.proxy_alias || '');
   text('edit-instance-error', '');
   visible('edit-instance-modal', true);
   $('edit-inst-name').focus();
@@ -762,6 +797,7 @@ export async function saveEditInstance() {
     server_port: numberFrom('edit-inst-port') ?? 25565,
     account_type: accountType,
     login,
+    proxy_alias: String(fields.get('proxy_alias') ?? '').trim(),
     reset_vending_on_server_change: $('edit-inst-reset-vending').checked,
     reconnect: $('edit-inst-reconnect').checked,
   };
@@ -954,7 +990,10 @@ export async function testModalServer(prefix) {
   out.replaceChildren(...buildPingBadges(null, null, true));
   visible(outId, true);
   try {
-    const data = await apiFetch('/api/ping', { method: 'POST', body: { host, port } });
+    const pingBody = { host, port };
+    const alias = $(`${prefix}-inst-proxy-alias`)?.value?.trim();
+    if (alias) pingBody.proxy_alias = alias;
+    const data = await apiFetch('/api/ping', { method: 'POST', body: pingBody });
     if (version !== appState.sessionVersion) return;
     out.replaceChildren(...buildPingBadges(data, null, false));
   } catch (error) {

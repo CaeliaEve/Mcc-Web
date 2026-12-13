@@ -34,6 +34,8 @@ _MAX_HTTP_CONNECT_HEADER = 16384
 _CONTROL_OR_SPACE_RE = re.compile(r"[\x00-\x20\x7f]")
 _DNS_SPLIT_RE = re.compile(r"[\s,;]+")
 _HTTP_STATUS_RE = re.compile(r"^HTTP/1\.[01]\s+(\d{3})(?:\s|$)", re.ASCII)
+PROXY_ALIAS_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
+_PROXY_POOL_PREFIX = "MCC_PROXY_POOL_"
 
 _SOCKS5_ERRORS: dict[int, str] = {
     0x01: "general SOCKS server failure",
@@ -564,6 +566,63 @@ def redact_proxy_status(
     }
 
 
+def validate_proxy_alias(raw: Any) -> str:
+    """Validate an instance proxy pool alias (forbids raw URLs / SSRF injection)."""
+    if raw is None:
+        return ""
+    if not isinstance(raw, str):
+        raise ValueError("proxy_alias must be a string")
+    cleaned = raw.strip()
+    if not cleaned:
+        return ""
+    if "://" in cleaned or not PROXY_ALIAS_RE.fullmatch(cleaned):
+        raise ValueError("proxy_alias must be 1-32 chars of [A-Za-z0-9_-] (raw URLs are not allowed)")
+    return cleaned
+
+
+def _iter_proxy_pool_env() -> list[tuple[str, str]]:
+    found: list[tuple[str, str]] = []
+    for key, value in sorted(os.environ.items()):
+        if not key.startswith(_PROXY_POOL_PREFIX):
+            continue
+        alias = key[len(_PROXY_POOL_PREFIX) :].strip()
+        if not alias or not PROXY_ALIAS_RE.fullmatch(alias):
+            continue
+        raw = value.strip()
+        if not raw:
+            continue
+        found.append((alias, raw))
+    return found
+
+
+def list_proxy_pool() -> list[dict[str, Any]]:
+    """Return redacted metadata for all host-configured MCC_PROXY_POOL_<ALIAS> entries."""
+    items: list[dict[str, Any]] = []
+    for alias, raw in _iter_proxy_pool_env():
+        info = redact_proxy_status(raw, allowed_schemes=("http", "socks5", "socks5h"))
+        items.append({
+            "alias": alias,
+            "scheme": info["proxy_scheme"],
+            "host": info["proxy_host"],
+            "valid": info["proxy_scheme"] != "invalid",
+        })
+    return items
+
+
+def resolve_proxy_alias(alias: str | None) -> str | None:
+    """Resolve an instance's proxy_alias from host MCC_PROXY_POOL_<ALIAS>; fails closed if unknown."""
+    clean = validate_proxy_alias(alias)
+    if not clean:
+        return None
+    target = clean.casefold()
+    for env_alias, raw in _iter_proxy_pool_env():
+        if env_alias.casefold() == target:
+            # Validate syntax early without exposing credentials.
+            _parse_proxy_url(raw, allowed_schemes=("http", "socks5", "socks5h"))
+            return raw
+    raise ProxyError(f"Configured proxy alias '{clean}' is not defined in host MCC_PROXY_POOL_*")
+
+
 def get_mc_egress_status() -> dict[str, Any]:
     raw = os.environ.get("MCC_MC_PROXY", "").strip()
     info = redact_proxy_status(raw, allowed_schemes=("http", "socks5", "socks5h"))
@@ -742,17 +801,19 @@ async def open_proxied_connection(
     port: int,
     *,
     proxy_url: str | None = None,
+    proxy_alias: str | None = None,
     connect_timeout: float = 15.0,
 ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
     clean_host, clean_port = _validate_target_endpoint(host, port)
     if connect_timeout <= 0:
         raise ValueError("connect_timeout must be positive")
 
-    effective_proxy = (
-        os.environ.get("MCC_MC_PROXY", "").strip()
-        if proxy_url is None
-        else proxy_url.strip()
-    )
+    if proxy_url is not None:
+        effective_proxy = proxy_url.strip()
+    elif proxy_alias:
+        effective_proxy = resolve_proxy_alias(proxy_alias) or ""
+    else:
+        effective_proxy = os.environ.get("MCC_MC_PROXY", "").strip()
     if not effective_proxy:
         return await asyncio.wait_for(
             asyncio.open_connection(clean_host, clean_port),
