@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import sys
 from collections.abc import Awaitable, Callable, Mapping
+from typing import Any
 
 from .catalog import ItemCatalog
 from .protocol import (
@@ -427,3 +429,36 @@ class InventoryManager:
     def _validate_player_slot(slot: int) -> None:
         if not 0 <= slot <= _PLAYER_SLOT_COUNT:
             raise ValueError(f"Player slot must be between 0 and {_PLAYER_SLOT_COUNT}")
+
+
+def validate_open_container_args(
+    x: Any, y: Any, z: Any, direction: Any, timeout: Any,
+) -> tuple[int, int, int, int, float] | dict[str, Any]:
+    if any(isinstance(v, bool) for v in (x, y, z, direction, timeout)):
+        return {"ok": False, "code": "invalid_args", "error": "Invalid container arguments", "open": False}
+    try:
+        ix, iy, iz, idir = int(x), int(y), int(z), int(direction)
+        fto = float(timeout)
+    except (TypeError, ValueError, OverflowError):
+        return {"ok": False, "code": "invalid_args", "error": "Invalid container arguments", "open": False}
+    if not 0 <= iy <= 255:
+        return {"ok": False, "code": "invalid_args", "error": "Block Y must be between 0 and 255", "open": False}
+    if not (-2147483648 <= ix <= 2147483647 and -2147483648 <= iz <= 2147483647):
+        return {"ok": False, "code": "invalid_args", "open": False,
+                "error": "Block X and Z must fit in a signed 32-bit integer"}
+    if not 0 <= idir <= 5:
+        return {"ok": False, "code": "invalid_args", "error": "Direction must be between 0 and 5", "open": False}
+    if not math.isfinite(fto) or fto <= 0.0:
+        return {"ok": False, "code": "invalid_args", "error": "Timeout must be a positive number", "open": False}
+    return ix, iy, iz, idir, fto
+
+
+def validate_click_container_args(slot: Any, button: Any, mode: Any) -> dict[str, Any] | None:
+    if isinstance(mode, bool) or not isinstance(mode, int) or mode not in (0, 1):
+        return {"ok": False, "code": "invalid_mode",
+                "error": "Container click mode must be 0 (normal) or 1 (shift-click)"}
+    if isinstance(button, bool) or not isinstance(button, int) or button not in (0, 1):
+        return {"ok": False, "code": "invalid_button", "error": "Button must be 0 (left) or 1 (right)"}
+    if isinstance(slot, bool) or not isinstance(slot, int):
+        return {"ok": False, "code": "invalid_slot", "error": "Slot must be an integer"}
+    return None
