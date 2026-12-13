@@ -34,7 +34,10 @@ export function statusOf(instance) {
   if (!instance) return ['offline', t('status.offline')];
   const { in_game: inGame, state } = instance;
   if (inGame === 'online' || inGame === true || state === 'online') return ['online', t('status.online')];
-  if (['starting', 'connecting', 'reconnecting'].includes(state)) return ['starting', t('status.starting')];
+  if (state === 'probing_slp') return ['starting', t('status.probing_slp')];
+  if (state === 'authenticating') return ['starting', t('status.authenticating')];
+  if (state === 'reconnecting') return ['starting', t('status.reconnecting')];
+  if (['starting', 'connecting'].includes(state)) return ['starting', t('status.starting')];
   if (state === 'running') return inGame == null ? ['online', t('status.online')] : ['starting', t('status.running')];
   if (state === 'stopping') return ['starting', t('status.stopping')];
   return ['offline', t('status.offline')];

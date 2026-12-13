@@ -23,6 +23,7 @@ const alertErrorKeys = new Map([
   ['Webhook host could not be resolved', 'alerts.webhook_unresolved'],
   ['Use at most 32 keywords of at most 120 characters each', 'alerts.keyword_limits'],
   ['Invalid chat keyword regex', 'alerts.regex_invalid'],
+  ['moon_lead_minutes must be an integer from 1 to 60', 'alerts.moon_lead_invalid'],
   ['Notification delivery timed out', 'alerts.delivery_timeout'],
   ['Notification manager is shutting down', 'alerts.delivery_shutdown'],
 ]);
@@ -179,6 +180,7 @@ function alertOption(value, label, checked) {
   input.value = value;
   input.checked = checked;
   if (value === 'nearby_player') input.id = 'alert-ev-nearby-player';
+  else if (value === 'moon_phase') input.id = 'alert-ev-moon-phase';
   wrapper.append(input, create('span', null, label));
   return wrapper;
 }
@@ -316,13 +318,16 @@ export function openAlertForm(channel) {
     $('alert-ch-remote-control').checked = Boolean(channel.remote_control);
     $('alert-ch-allowed-chats').value = Array.isArray(channel.allowed_chat_ids) ? channel.allowed_chat_ids.join('\n') : '';
     $('alert-ch-keywords').value = channel.keywords.join('\n');
+    if ($('alert-ch-moon-lead')) $('alert-ch-moon-lead').value = channel.moon_lead_minutes ?? 10;
   } else {
     $('alert-ch-remote-control').checked = false;
     $('alert-ch-allowed-chats').value = '';
+    if ($('alert-ch-moon-lead')) $('alert-ch-moon-lead').value = 10;
   }
   const eventTypes = [...(alerts.eventTypes || [])];
   if (!eventTypes.includes('nearby_player')) eventTypes.push('nearby_player');
-  const selectedEvents = channel?.events ?? eventTypes.filter((event) => event !== 'online' && event !== 'nearby_player');
+  if (!eventTypes.includes('moon_phase')) eventTypes.push('moon_phase');
+  const selectedEvents = channel?.events ?? eventTypes.filter((event) => !['online', 'nearby_player', 'moon_phase'].includes(event));
   $('alert-ch-events').replaceChildren(...eventTypes.map((event) => (
     alertOption(event, alertLabel('event', event), selectedEvents.includes(event))
   )));
@@ -378,7 +383,9 @@ export function updateAlertFormFields() {
   for (const input of $('alert-ch-events').querySelectorAll('input')) {
     input.nextElementSibling.textContent = alertLabel('event', input.value);
   }
-  visible('alert-ch-keywords-wrap', checkedAlertValues('alert-ch-events').includes('chat_keyword'));
+  const selectedEvents = checkedAlertValues('alert-ch-events');
+  visible('alert-ch-keywords-wrap', selectedEvents.includes('chat_keyword'));
+  visible('alert-ch-moon-lead-wrap', selectedEvents.includes('moon_phase'));
   updateAlertInstanceScope();
 }
 
@@ -427,11 +434,18 @@ export function saveAlertChannel() {
   const all = $('alert-ch-all-instances').checked;
   const scope = all ? [] : checkedAlertValues('alert-ch-instances-list');
   if (!all && !scope.length) return setAlertFormError('alerts.scope_required', 'alert-ch-all-instances');
+  const selectedEvents = checkedAlertValues('alert-ch-events');
+  const moonLeadRaw = $('alert-ch-moon-lead') ? numberFrom('alert-ch-moon-lead') : 10;
+  const moonLead = moonLeadRaw ?? 10;
+  if (selectedEvents.includes('moon_phase') && (!Number.isInteger(moonLead) || moonLead < 1 || moonLead > 60)) {
+    return setAlertFormError('alerts.moon_lead_invalid', 'alert-ch-moon-lead');
+  }
   const body = {
     type, name, cooldown_seconds: cooldown, instances: scope,
     lang: $('alert-ch-lang').value, enabled: $('alert-ch-enabled').checked,
-    events: checkedAlertValues('alert-ch-events'),
+    events: selectedEvents,
     keywords: splitAlertKeywords($('alert-ch-keywords').value),
+    moon_lead_minutes: Number.isInteger(moonLead) && moonLead >= 1 && moonLead <= 60 ? moonLead : 10,
   };
   if (type === 'telegram') {
     const token = $('alert-ch-bot-token').value.trim();

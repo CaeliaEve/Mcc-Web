@@ -6,6 +6,7 @@ export const telemetryStates = new Map();
 
 let playersPopoverOpen = false;
 let nearbyPopoverOpen = false;
+let astroPopoverOpen = false;
 let respawnBusy = false;
 
 export function isPlayersPopoverOpen() {
@@ -14,6 +15,26 @@ export function isPlayersPopoverOpen() {
 
 export function isNearbyPopoverOpen() {
   return nearbyPopoverOpen;
+}
+
+export function isAstroPopoverOpen() {
+  return astroPopoverOpen;
+}
+
+function formatAstroEta(seconds) {
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) return '—';
+  const total = Math.max(0, Math.round(seconds));
+  if (total >= 3600) {
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    return m > 0 ? `${h}h ${m}m` : `${h}h`;
+  }
+  if (total >= 60) {
+    const m = Math.floor(total / 60);
+    const s = total % 60;
+    return m < 5 && s > 0 ? `${m}m ${s}s` : `${m}m`;
+  }
+  return `${total}s`;
 }
 
 export function receiveTelemetry(id, data, partial = false) {
@@ -72,6 +93,62 @@ export function renderTelemetry() {
   } else {
     tpsBadge.textContent = t('telemetry.tps_unknown');
     tpsBadge.className = 'mc-badge is-muted';
+  }
+
+  const astro = asObject(data.astronomy) ? data.astronomy : null;
+  const astroBtn = $('telemetry-astro-badge');
+  const astroDetails = $('telemetry-astro-details');
+  if (astroBtn) {
+    visible('telemetry-astro-badge', Boolean(astro));
+    if (astro) {
+      const emoji = astro.moon_phase_emoji || '🌙';
+      const dayLabel = `D${astro.day ?? 1}`;
+      const clock = astro.clock || '06:00';
+      if (astro.daylight_frozen) {
+        astroBtn.textContent = `⏸ ${dayLabel} ${clock}`;
+      } else if (astro.is_full_moon_night) {
+        astroBtn.textContent = `${emoji} ${dayLabel} ${clock} · ${t('telemetry.moon.full_moon')}`;
+      } else {
+        const nextIcon = astro.next_transition === 'sunset' ? '🌙' : '☀';
+        const eta = formatAstroEta(astro.next_transition_sec);
+        astroBtn.textContent = `${emoji} ${dayLabel} ${clock} · ${nextIcon} ${eta}`;
+      }
+      astroBtn.classList.toggle('is-full-moon', Boolean(astro.is_full_moon_night) || (astro.moon_phase === 0 && !astro.daylight_frozen));
+    } else if (astroPopoverOpen) {
+      setAstroPopover(false);
+    }
+  }
+  if (astroDetails) {
+    if (astro) {
+      const moonKey = `telemetry.moon.${astro.moon_phase_key || 'full_moon'}`;
+      const moonName = `${astro.moon_phase_emoji || '🌙'} ${t(moonKey)}`;
+      const cycleText = astro.daylight_frozen
+        ? `⏸ ${t('telemetry.astro_frozen')}`
+        : astro.next_transition === 'sunset'
+          ? t('telemetry.astro_sunset', { eta: formatAstroEta(astro.next_transition_sec) })
+          : t('telemetry.astro_sunrise', { eta: formatAstroEta(astro.next_transition_sec) });
+      const fullMoonText = astro.daylight_frozen
+        ? '⏸ —'
+        : astro.is_full_moon_night
+          ? `🌕 ${t('telemetry.astro_full_moon_now')}`
+          : t('telemetry.astro_full_moon_eta', { eta: formatAstroEta(astro.full_moon_eta_sec) });
+      const rows = [
+        [t('telemetry.astro_day'), `D${astro.day ?? 1}`],
+        [t('telemetry.astro_clock'), astro.clock || '06:00'],
+        [t('telemetry.astro_cycle'), cycleText],
+        [t('telemetry.astro_moon'), moonName],
+        [t('telemetry.astro_full_moon_label'), fullMoonText],
+      ].map(([label, value]) => {
+        const row = create('div', 'mc-astro-row');
+        row.append(create('dt', null, label), create('dd', null, value));
+        return row;
+      });
+      astroDetails.replaceChildren(...rows);
+      visible('telemetry-astro-empty', false);
+    } else {
+      astroDetails.replaceChildren();
+      visible('telemetry-astro-empty', true);
+    }
   }
 
   const playersObj = asObject(data.online_players) ? data.online_players : {};
@@ -134,6 +211,7 @@ export function renderTelemetry() {
 export function setPlayersPopover(open) {
   playersPopoverOpen = Boolean(open);
   if (playersPopoverOpen && nearbyPopoverOpen) setNearbyPopover(false);
+  if (playersPopoverOpen && astroPopoverOpen) setAstroPopover(false);
   visible('telemetry-players-popover', playersPopoverOpen);
   $('btn-telemetry-players').setAttribute('aria-expanded', String(playersPopoverOpen));
   if (playersPopoverOpen && appState.activeId != null) {
@@ -144,9 +222,21 @@ export function setPlayersPopover(open) {
 export function setNearbyPopover(open) {
   nearbyPopoverOpen = Boolean(open);
   if (nearbyPopoverOpen && playersPopoverOpen) setPlayersPopover(false);
+  if (nearbyPopoverOpen && astroPopoverOpen) setAstroPopover(false);
   visible('telemetry-nearby-popover', nearbyPopoverOpen);
   $('btn-telemetry-nearby').setAttribute('aria-expanded', String(nearbyPopoverOpen));
   if (nearbyPopoverOpen && appState.activeId != null) {
+    loadTelemetry(appState.activeId).catch(() => {});
+  }
+}
+
+export function setAstroPopover(open) {
+  astroPopoverOpen = Boolean(open);
+  if (astroPopoverOpen && playersPopoverOpen) setPlayersPopover(false);
+  if (astroPopoverOpen && nearbyPopoverOpen) setNearbyPopover(false);
+  visible('telemetry-astro-popover', astroPopoverOpen);
+  $('telemetry-astro-badge')?.setAttribute('aria-expanded', String(astroPopoverOpen));
+  if (astroPopoverOpen && appState.activeId != null) {
     loadTelemetry(appState.activeId).catch(() => {});
   }
 }

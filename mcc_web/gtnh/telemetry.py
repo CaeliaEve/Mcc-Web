@@ -20,6 +20,80 @@ _TPS_WINDOW_SIZE = 15
 _TELEMETRY_EMIT_INTERVAL = 1.0
 _MC_STRIP_RE = re.compile(r"\u00a7.")
 
+MOON_PHASES: tuple[tuple[str, str], ...] = (
+    ("full_moon", "🌕"),
+    ("waning_gibbous", "🌖"),
+    ("last_quarter", "🌗"),
+    ("waning_crescent", "🌘"),
+    ("new_moon", "🌑"),
+    ("waxing_crescent", "🌒"),
+    ("first_quarter", "🌓"),
+    ("waxing_gibbous", "🌔"),
+)
+
+
+def compute_astronomy(
+    time_of_day: int | None,
+    estimated_tps: float | None,
+    *,
+    daylight_frozen: bool = False,
+) -> dict[str, Any] | None:
+    """Compute zero-packet MC 1.7.10 / GTNH astronomy metrics from 0x03 Time Update."""
+    if time_of_day is None:
+        return None
+    raw_tod = int(time_of_day)
+    frozen = bool(daylight_frozen or raw_tod < 0)
+    abs_tod = abs(raw_tod)
+    day_index = abs_tod // 24000
+    day = day_index + 1
+    day_ticks = abs_tod % 24000
+    total_minutes = ((day_ticks + 6000) % 24000) * 1440 // 24000
+    clock = f"{total_minutes // 60:02d}:{total_minutes % 60:02d}"
+    is_day = day_ticks < 12000
+
+    tps = (
+        float(estimated_tps)
+        if (estimated_tps is not None and math.isfinite(estimated_tps) and estimated_tps > 0.1)
+        else 20.0
+    )
+    moon_phase = day_index % 8
+    moon_phase_key, moon_phase_emoji = MOON_PHASES[moon_phase]
+    is_full_moon_night = moon_phase == 0 and day_ticks >= 12000
+
+    cycle = day_index // 8
+    if moon_phase == 0:
+        full_moon_epoch = cycle
+        ticks_to_full_moon = 0 if is_full_moon_night else (12000 - day_ticks)
+    else:
+        full_moon_epoch = cycle + 1
+        ticks_to_full_moon = (cycle + 1) * 192000 + 12000 - abs_tod
+
+    if frozen:
+        next_transition: str | None = None
+        next_transition_sec: int | None = None
+        full_moon_eta_sec: int | None = None
+    else:
+        next_transition = "sunset" if is_day else "sunrise"
+        next_transition_sec = round(((12000 - day_ticks) if is_day else (24000 - day_ticks)) / tps)
+        full_moon_eta_sec = 0 if is_full_moon_night else round(ticks_to_full_moon / tps)
+
+    return {
+        "day": day,
+        "day_ticks": day_ticks,
+        "clock": clock,
+        "is_day": is_day,
+        "daylight_frozen": frozen,
+        "next_transition": next_transition,
+        "next_transition_sec": next_transition_sec,
+        "moon_phase": moon_phase,
+        "moon_phase_key": moon_phase_key,
+        "moon_phase_emoji": moon_phase_emoji,
+        "is_full_moon_night": is_full_moon_night,
+        "full_moon_epoch": full_moon_epoch,
+        "full_moon_eta_sec": full_moon_eta_sec,
+        "tps_used": round(tps, 2),
+    }
+
 
 def _default_monotonic() -> float:
     client_mod = sys.modules.get("mcc_web.gtnh.client")
@@ -50,6 +124,7 @@ def empty_telemetry_snapshot() -> dict[str, Any]:
         "estimated_tps": None,
         "world_age": None,
         "time_of_day": None,
+        "astronomy": None,
         "online_players": {},
         "online_count": 0,
         "self_ping": None,
@@ -83,6 +158,9 @@ class TelemetryTracker:
         self.total_xp: int = 0
         self.world_age: int | None = None
         self.time_of_day: int | None = None
+        self._prev_world_age: int | None = None
+        self._zero_tod_streak: int = 0
+        self.daylight_frozen: bool = False
         self.tps_samples: deque[tuple[float, int]] = deque(maxlen=_TPS_WINDOW_SIZE)
         self.estimated_tps: float | None = None
         self.online_players: dict[str, int] = {}
@@ -125,6 +203,9 @@ class TelemetryTracker:
         self.total_xp = 0
         self.world_age = None
         self.time_of_day = None
+        self._prev_world_age = None
+        self._zero_tod_streak = 0
+        self.daylight_frozen = False
         self.tps_samples.clear()
         self.estimated_tps = None
         self.online_players.clear()
@@ -147,6 +228,9 @@ class TelemetryTracker:
         self.nearby_players.clear()
         self.tps_samples.clear()
         self.estimated_tps = None
+        self._prev_world_age = None
+        self._zero_tod_streak = 0
+        self.daylight_frozen = False
 
     def should_emit(self, *, force: bool = False) -> bool:
         now = self._monotonic()
@@ -212,6 +296,24 @@ class TelemetryTracker:
         )
         return rows
 
+    def astronomy(self) -> dict[str, Any] | None:
+        return compute_astronomy(
+            self.time_of_day,
+            self.estimated_tps,
+            daylight_frozen=self.daylight_frozen,
+        )
+
+    def moon_alert_payload(self) -> dict[str, Any] | None:
+        astro = self.astronomy()
+        if (
+            astro is not None
+            and not astro["daylight_frozen"]
+            and astro["full_moon_eta_sec"] is not None
+            and 0 <= astro["full_moon_eta_sec"] <= 3600
+        ):
+            return astro
+        return None
+
     def summary(self, *, known_seed: str | None = None) -> dict[str, Any]:
         last_death = dict(self.death_history[-1]) if self.death_history else None
         return {
@@ -226,6 +328,7 @@ class TelemetryTracker:
             "death_count": len(self.death_history),
             "last_death": last_death,
             "estimated_tps": self.estimated_tps,
+            "astronomy": self.astronomy(),
             "online_count": len(self.online_players),
             "self_ping": self.self_ping,
             "nearby_player_count": len(self.nearby_players),
@@ -248,9 +351,21 @@ class TelemetryTracker:
         }
 
     def on_time_update(self, world_age: int, time_of_day: int) -> float | None:
-        """Update 0x03 world_age/time_of_day and sliding-window server TPS estimate."""
-        self.world_age = int(world_age)
-        self.time_of_day = int(time_of_day)
+        """Update 0x03 world_age/time_of_day, daylight-freeze state, and sliding-window TPS."""
+        age = int(world_age)
+        tod = int(time_of_day)
+        if tod < 0:
+            self.daylight_frozen = True
+            self._zero_tod_streak = 0
+        elif tod == 0 and self._prev_world_age is not None and age > self._prev_world_age:
+            self._zero_tod_streak += 1
+            self.daylight_frozen = self._zero_tod_streak >= 2
+        else:
+            self._zero_tod_streak = 0
+            self.daylight_frozen = False
+        self._prev_world_age = age
+        self.world_age = age
+        self.time_of_day = tod
         now = self._monotonic()
         if self.tps_samples and self.world_age < self.tps_samples[-1][1]:
             self.tps_samples.clear()
@@ -461,6 +576,7 @@ class TelemetryTracker:
 
 
 __all__ = [
+    "MOON_PHASES",
     "TelemetryTracker",
     "_MAX_DEATH_HISTORY",
     "_MAX_NEARBY_ALERT_CACHE",
@@ -469,5 +585,6 @@ __all__ = [
     "_NEARBY_ALERT_COOLDOWN",
     "_TELEMETRY_EMIT_INTERVAL",
     "_TPS_WINDOW_SIZE",
+    "compute_astronomy",
     "empty_telemetry_snapshot",
 ]

@@ -37,6 +37,7 @@ _INTERNAL_NOTIFY_EVENTS: frozenset[str] = frozenset({
     "player_died",
     "low_tps",
     "nearby_player",
+    "moon_phase",
 })
 
 _IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
@@ -422,6 +423,66 @@ class AppContext:
                 detail=detail,
             )
 
+    def build_fleet_digest(self) -> list[dict[str, Any]]:
+        """Build compact per-instance live summary for 2.0s fleet_digest WS pushes."""
+        items: list[dict[str, Any]] = []
+        for info in self.instance_mgr.list_instances():
+            inst_id = info["id"]
+            pm = self.instance_mgr.get_instance(inst_id)
+            telem = (
+                pm.telemetry_summary()
+                if callable(getattr(pm, "telemetry_summary", None))
+                else (
+                    pm.telemetry_snapshot()
+                    if callable(getattr(pm, "telemetry_snapshot", None))
+                    else {}
+                )
+            )
+            items.append({
+                "id": inst_id,
+                "name": info["name"],
+                "state": info["state"],
+                "in_game": info["in_game"],
+                "mode": info["mode"],
+                "player": info["player"],
+                "dimension": info.get("dimension", 0),
+                "free_slots": info.get("free_slots", 36),
+                "uptime_seconds": info.get("uptime_seconds", 0),
+                "desired_online": bool(info.get("desired_online", False)),
+                "has_pin": bool(info.get("has_pin", False)),
+                "quest_choice_preset_id": info.get("quest_choice_preset_id"),
+                "health": telem.get("health"),
+                "max_health": telem.get("max_health"),
+                "is_dead": bool(telem.get("is_dead", False)),
+                "estimated_tps": telem.get("estimated_tps"),
+                "online_count": telem.get("online_count", 0),
+                "nearby_player_count": telem.get("nearby_player_count", 0),
+                "astronomy": telem.get("astronomy"),
+            })
+        return items
+
+    @staticmethod
+    def _inventory_summary_payload(data: Any) -> dict[str, Any]:
+        if not isinstance(data, dict):
+            return {"free_slots": 0, "occupied_slots": 0, "cursor_empty": True}
+        free_slots = int(data.get("free_slots", 0) or 0)
+        groups = [
+            group for key in ("main", "hotbar")
+            if isinstance((group := data.get(key)), list)
+        ]
+        if groups:
+            occupied = sum(
+                1 for group in groups for slot in group
+                if isinstance(slot, dict) and not slot.get("empty", True)
+            )
+        else:
+            occupied = max(0, 36 - free_slots)
+        return {
+            "free_slots": free_slots,
+            "occupied_slots": occupied,
+            "cursor_empty": data.get("cursor") is None,
+        }
+
     def broadcast_all_sessions(self, payload: dict[str, Any]) -> None:
         targets = [
             session for session in self.ws_clients.values()
@@ -439,6 +500,29 @@ class AppContext:
             if session.instance == inst_id and session.close_reason is None and not session.ws.closed
         ]
         if not targets:
+            return
+        ev_type = payload.get("type")
+        if ev_type in ("inventory", "container"):
+            full_targets = [
+                s for s in targets
+                if not getattr(s, "lazy", False) or getattr(s, "active_tab", "terminal") == "inventory"
+            ]
+            lazy_targets = [
+                s for s in targets
+                if getattr(s, "lazy", False) and getattr(s, "active_tab", "terminal") != "inventory"
+            ]
+            if full_targets:
+                frame = _serialize_ws_payload(payload)
+                for session in full_targets:
+                    session.enqueue_raw(frame)
+            if ev_type == "inventory" and lazy_targets:
+                summary_frame = _serialize_ws_payload({
+                    "type": "inventory_summary",
+                    "instance": inst_id,
+                    "data": self._inventory_summary_payload(payload.get("data")),
+                })
+                for session in lazy_targets:
+                    session.enqueue_raw(summary_frame)
             return
         frame = _serialize_ws_payload(payload)
         for session in targets:
@@ -477,19 +561,43 @@ class AppContext:
             pm.subscribe(on_log)
             self.proc_subscribers[inst_id] = (pm, on_log)
 
-    @staticmethod
-    def gtnh_snapshot_events(inst_id: str, pm: Any):
+    @classmethod
+    def gtnh_snapshot_events(
+        cls, inst_id: str, pm: Any, *, lazy: bool = False, active_tab: str = "terminal"
+    ):
         if not isinstance(pm, GtnhClient) or pm.mode != "gtnh_interactive":
             return
-        yield {"type": "inventory", "instance": inst_id, "data": pm.inventory.snapshot()}
-        if callable(getattr(pm, "container_snapshot", None)):
-            container = pm.container_snapshot()
-            if isinstance(container, dict) and container.get("open") is True:
-                yield {"type": "container", "instance": inst_id, "data": container}
+        include_full_inventory = not lazy or active_tab == "inventory"
+        if include_full_inventory:
+            yield {"type": "inventory", "instance": inst_id, "data": pm.inventory.snapshot()}
+            if callable(getattr(pm, "container_snapshot", None)):
+                container = pm.container_snapshot()
+                if isinstance(container, dict) and container.get("open") is True:
+                    yield {"type": "container", "instance": inst_id, "data": container}
+        else:
+            yield {
+                "type": "inventory_summary",
+                "instance": inst_id,
+                "data": cls._inventory_summary_payload(pm.inventory.snapshot()),
+            }
         if getattr(pm, "quests", None) is not None:
             yield {"type": "quests", "instance": inst_id, "data": pm.quests.summary()}
         if getattr(pm, "vending", None) is not None:
             yield {"type": "vending", "instance": inst_id, "data": pm.vending._summary()}
+
+    def enqueue_view_snapshot(self, session: Any, inst_id: str, pm: Any, tab: str) -> None:
+        if not isinstance(pm, GtnhClient) or pm.mode != "gtnh_interactive":
+            return
+        if tab == "inventory":
+            session.enqueue({"type": "inventory", "instance": inst_id, "data": pm.inventory.snapshot()})
+            if callable(getattr(pm, "container_snapshot", None)):
+                container = pm.container_snapshot()
+                if isinstance(container, dict) and container.get("open") is True:
+                    session.enqueue({"type": "container", "instance": inst_id, "data": container})
+        elif tab in ("quests", "quests-2d") and getattr(pm, "quests", None) is not None:
+            session.enqueue({"type": "quests", "instance": inst_id, "data": pm.quests.summary()})
+        elif tab == "vending" and getattr(pm, "vending", None) is not None:
+            session.enqueue({"type": "vending", "instance": inst_id, "data": pm.vending._summary()})
 
     def enqueue_initial_state(
         self, session: Any, inst_id: str, pm: Any, *, since_seq: int = 0
@@ -520,7 +628,12 @@ class AppContext:
             or getattr(pm, "mode", "afk") == "gtnh_interactive"
         ):
             session.enqueue({"type": "telemetry", "instance": inst_id, "data": pm.telemetry_snapshot()})
-        for event in self.gtnh_snapshot_events(inst_id, pm):
+        for event in self.gtnh_snapshot_events(
+            inst_id,
+            pm,
+            lazy=bool(getattr(session, "lazy", False)),
+            active_tab=str(getattr(session, "active_tab", "terminal")),
+        ):
             session.enqueue(event)
         if getattr(pm, "pending_auth", None):
             session.enqueue({"type": "auth_prompt", "instance": inst_id, "data": pm.pending_auth})

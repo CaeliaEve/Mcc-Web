@@ -35,22 +35,22 @@ from .protocol import (
     PLAY_S2C_PLAYER_LIST_ITEM, PLAY_S2C_PLAYER_POS_LOOK, PLAY_S2C_RESPAWN, PLAY_S2C_SET_EXPERIENCE,
     PLAY_S2C_SET_SLOT, PLAY_S2C_SPAWN_PLAYER, PLAY_S2C_TIME_UPDATE, PLAY_S2C_UPDATE_HEALTH,
     PLAY_S2C_WINDOW_ITEMS, ItemWireFormat, PacketStream, _encode_packet_frame, build_chat,
-    build_client_status, build_close_window, build_encryption_response, build_fml_client_hello,
-    build_fml_handshake_ack, build_fml_mod_list, build_fml_register_payload, build_handshake,
-    build_keep_alive, build_login_start, build_player_block_placement, build_player_on_ground,
-    build_player_pos_look, decode_c17_custom_payload, decode_s3f_custom_payload,
-    encode_c17_custom_payload, extract_chat_text, extract_item_registry, parse_chat,
-    parse_close_window, parse_confirm_transaction, parse_destroy_entities, parse_disconnect,
-    parse_encryption_request, parse_entity_teleport, parse_fml_handshake, parse_held_item_change,
-    parse_join_game, parse_keep_alive, parse_login_disconnect, parse_login_success,
-    parse_open_window, parse_player_list_item, parse_player_pos_look, parse_respawn,
-    parse_set_experience, parse_set_slot, parse_spawn_player, parse_time_update, parse_update_health,
-    parse_window_items_tolerant,
+    build_client_status, build_close_window, build_encryption_response,
+    build_fml_register_payload, build_handshake, build_keep_alive, build_login_start,
+    build_player_block_placement, build_player_on_ground, build_player_pos_look,
+    decode_c17_custom_payload, decode_s3f_custom_payload, encode_c17_custom_payload,
+    extract_chat_text, parse_chat, parse_close_window, parse_confirm_transaction,
+    parse_destroy_entities, parse_disconnect, parse_encryption_request, parse_entity_teleport,
+    parse_held_item_change, parse_join_game, parse_keep_alive, parse_login_disconnect,
+    parse_login_success, parse_open_window, parse_player_list_item, parse_player_pos_look,
+    parse_respawn, parse_set_experience, parse_set_slot, parse_spawn_player, parse_time_update,
+    parse_update_health, parse_window_items_tolerant,
 )
 from .shared_store import SharedServerData, SharedServerStore, make_server_key
 from .slp_ping import (
     _configure_socket, abort_stream, compute_mod_diff, invalidate_fml_mod_cache, load_fml_mod_cache,
-    mod_cache_path, ping_minecraft_server, query_fml_mod_list, save_fml_mod_cache,
+    mod_cache_path, ping_minecraft_server, probe_slp_mods, query_fml_mod_list, save_fml_mod_cache,
+    step_fml_handshake,
 )
 from .telemetry import TelemetryTracker, empty_telemetry_snapshot
 from .waypoints import (
@@ -118,6 +118,7 @@ class GtnhClient:
         on_player_resolved: Callable[[str], None] | None = None, mode: str = "gtnh_interactive",
         afk_config: dict[str, Any] | None = None, max_retries: int = -1,
         ignore_kick: bool = True, cfg_manager: Any = None, shared_store: SharedServerStore | None = None,
+        slp_gate: bool | None = None,
     ) -> None:
         if mode not in VALID_MODES:
             raise ValueError(f"Invalid mode: {mode!r}")
@@ -169,6 +170,10 @@ class GtnhClient:
 
         self.server_host, self.server_port, self.shared_store = server_host, server_port, shared_store
         self._shared_data, self._shared_server_key = None, None
+        self._resolved_server_key: tuple[str, int] | None = None
+        self._slp_gate: bool | None = None if slp_gate is None else bool(slp_gate)
+        self._backoff_failures: int = 0
+        self._start_delay: float = 0.0
         self.account_type, self._login_name, self._password, self.authlib_server = (
             account_type, login, password, authlib_server,
         )
@@ -302,6 +307,8 @@ class GtnhClient:
 
     def _handle_time_update(self, world_age: int, time_of_day: int) -> None:
         self.afk.on_tps_update(self.telemetry.on_time_update(world_age, time_of_day))
+        if (astro := self.telemetry.moon_alert_payload()) is not None:
+            self.emit_event("moon_phase", astro)
         self._emit_telemetry(force=False)
 
     async def _handle_update_health(self, health: float, food: int, saturation: float) -> bool:
@@ -512,10 +519,14 @@ class GtnhClient:
             self._emit_container(snapshot)
         return {"ok": True, **snapshot}
 
-    def acquire_shared_data(self) -> SharedServerData | None:
+    def acquire_shared_data(
+        self, *, host: str | None = None, port: int | None = None,
+    ) -> SharedServerData | None:
+        if host is not None and port is not None:
+            self._resolved_server_key = make_server_key(host, port)
         if self.shared_store is None or self.mode != "gtnh_interactive":
             return None
-        key = make_server_key(self.server_host, self.server_port)
+        key = self._resolved_server_key or make_server_key(self.server_host, self.server_port)
         if self._shared_data is not None:
             if self._shared_server_key == key and self in self._shared_data._owners:
                 return self._shared_data
@@ -563,6 +574,7 @@ class GtnhClient:
         )
         is_live = self._in_play and self.in_game_status != "offline"
         if server_changed and not is_live:
+            self._resolved_server_key = None
             self.release_shared_data()
             self.server_mods.clear()
             self.known_seed = None
@@ -575,6 +587,7 @@ class GtnhClient:
             if vending is not None:
                 vending._clear_trade_db(release_shared=False)
         elif server_changed:
+            self._resolved_server_key = None
             self.known_seed = None
         if server_changed and reset_vending:
             vending = getattr(self, "vending", None)
@@ -665,7 +678,12 @@ class GtnhClient:
         self.in_game_status = "connecting"
         self.start_time = time.time()
 
-    async def start(self) -> bool:
+    def _should_slp_gate(self) -> bool:
+        if self._slp_gate is not None:
+            return self._slp_gate
+        return bool(self.query_mod_list and self._retry_count > 0)
+
+    async def start(self, *, start_delay: float = 0.0) -> bool:
         async with self._lifecycle_lock:
             task = self._runner_task
             if task is not None:
@@ -675,6 +693,8 @@ class GtnhClient:
                     await asyncio.wait_for(asyncio.shield(asyncio.gather(task, return_exceptions=True)), timeout=1.0)
             self.desired_online = True
             self._retry_count = 0
+            self._backoff_failures = 0
+            self._start_delay = max(0.0, float(start_delay))
             self._kicked_no_relog = False
             self._low_health_disconnect_requested = False
             self._reconnect_cooldown = None
@@ -757,9 +777,13 @@ class GtnhClient:
                 self._log(f"Connection close failed ({type(error).__name__}).")
 
     async def _finish_disconnect(self, *, reconnecting: bool = False) -> None:
-        self._state = "starting" if reconnecting else "stopped"
+        self._state = "reconnecting" if reconnecting else "stopped"
         self.in_game_status = "offline"
         self.start_time = None
+        if not reconnecting:
+            self._resolved_server_key = None
+            self._backoff_failures = 0
+            self._start_delay = 0.0
         self._raw_eye_y = None
         self._announced_channels.clear()
         self.item_format = ItemWireFormat()
@@ -779,12 +803,19 @@ class GtnhClient:
 
     async def _run_loop(self) -> None:
         try:
+            initial_delay = self._start_delay
+            self._start_delay = 0.0
+            if initial_delay > 0.0 and self.desired_online:
+                await asyncio.sleep(initial_delay)
             while self.desired_online:
                 auth_failed = False
                 try:
                     await self._connect_once()
                 except AuthError as error:
                     auth_failed = not getattr(error, "retryable", False)
+                    retry_after = getattr(error, "retry_after", None)
+                    if retry_after is not None and not auth_failed:
+                        self._reconnect_cooldown = max(self._reconnect_cooldown or 0.0, float(retry_after))
                     if self.desired_online:
                         if auth_failed:
                             if self.pending_auth is None or self.pending_auth["type"] != "auth_error":
@@ -823,8 +854,12 @@ class GtnhClient:
                 if not self.desired_online:
                     break
                 await self._finish_disconnect(reconnecting=True)
-                delay = max(self.restart_delay, cooldown) if cooldown else self.restart_delay
-                if cooldown and cooldown > self.restart_delay:
+                base_delay = max(0.0, float(self.restart_delay))
+                max_backoff = max(120.0, base_delay)
+                exp_delay = min(max_backoff, base_delay * (2 ** min(self._backoff_failures, 6)))
+                self._backoff_failures += 1
+                delay = max(exp_delay, cooldown) if cooldown else exp_delay
+                if delay > base_delay:
                     self._log(f"Waiting {int(delay)}s before next reconnect...")
                 await asyncio.sleep(delay)
                 if self.desired_online and self.auto_restart:
@@ -895,6 +930,30 @@ class GtnhClient:
 
     async def _connect_once(self) -> None:
         self.acquire_shared_data()
+        srv_timeout = min(2.0, max(0.5, self.connect_timeout * 0.25))
+        resolved_host, resolved_port, used_srv = await resolve_minecraft_srv(
+            self.server_host, self.server_port, timeout=srv_timeout,
+        )
+        if used_srv:
+            self._log(f"Resolved SRV _minecraft._tcp.{self.server_host} -> {resolved_host}:{resolved_port}.")
+        if used_srv or make_server_key(resolved_host, resolved_port) != make_server_key(self.server_host, self.server_port):
+            self.acquire_shared_data(host=resolved_host, port=resolved_port)
+
+        probed_mods: tuple[dict[str, str], bool] | None = None
+        if self._should_slp_gate():
+            self._state = "probing_slp"
+            self.in_game_status = "connecting"
+            self.emit_event("status", self.get_status())
+            probed_mods = await probe_slp_mods(
+                host=self.server_host, port=self.server_port, forge=self.forge,
+                timeout=min(5.0, max(1.0, self.connect_timeout)), ping_fn=ping_minecraft_server,
+                client_mods=self.client_mods, load_cached=self._load_cached_mod_list,
+                save_cached=self._save_cached_mod_list, log_fn=self._log,
+            )
+
+        self._state = "authenticating"
+        self.in_game_status = "connecting"
+        self.emit_event("status", self.get_status())
         token_cache_path = Path(self.cwd) / "ms_token.json" if self.cwd else None
         try:
             auth = await authenticate_from_config(
@@ -913,20 +972,18 @@ class GtnhClient:
         if self._on_player_resolved is not None and auth.username:
             with suppress(Exception):
                 self._on_player_resolved(auth.username)
+        self._state = "connecting"
         self.emit_event("status", self.get_status())
 
-        self._handshake_mods, from_cache = await self._query_server_mod_list()
+        if probed_mods is not None:
+            self._handshake_mods, from_cache = probed_mods
+        else:
+            self._handshake_mods, from_cache = await self._query_server_mod_list()
         if self._handshake_mods:
             source = "cache" if from_cache else "server status ping"
             self._log(f"Loaded {len(self._handshake_mods)} Forge mods from {source}.")
         self._update_item_format(self._handshake_mods)
 
-        srv_timeout = min(2.0, max(0.5, self.connect_timeout * 0.25))
-        resolved_host, resolved_port, used_srv = await resolve_minecraft_srv(
-            self.server_host, self.server_port, timeout=srv_timeout,
-        )
-        if used_srv:
-            self._log(f"Resolved SRV _minecraft._tcp.{self.server_host} -> {resolved_host}:{resolved_port}.")
         reader, writer = await open_proxied_connection(
             resolved_host, resolved_port, connect_timeout=self.connect_timeout,
         )
@@ -1159,6 +1216,7 @@ class GtnhClient:
     def _on_play_join_game(self, payload: bytes) -> None:
         game = parse_join_game(payload)
         self._retry_count = 0
+        self._backoff_failures = 0
         self._kicked_no_relog = False
         self.telemetry.on_join_game()
         self.entity_id = int(game["entity_id"])
@@ -1388,52 +1446,7 @@ class GtnhClient:
             self.inventory.item_registry.clear()
 
     async def _handle_fml_handshake(self, data: bytes, state: str) -> str:
-        message = parse_fml_handshake(data)
-        kind = message.get("type", "handshake_reset")
-        if kind == "handshake_reset":
-            self._log("FML handshake reset by proxy, re-negotiating...")
-            self._reset_fml_state()
-            return "HELLO"
-        if kind == "server_hello":
-            if "override_dimension" in message:
-                self._fml_override_dimension = int(message["override_dimension"])
-                if self._fml_override_dimension:
-                    self.dimension = self._fml_override_dimension
-            self._log(
-                f"FML handshake started (dim {self.dimension}, sending {len(self._handshake_mods)} mods)..."
-            )
-            channels_to_register = list(self._extra_channels)
-            self._announced_channels.update(channels_to_register)
-            await self.send_custom_payload("REGISTER", build_fml_register_payload(channels_to_register))
-            await self.send_custom_payload("FML|HS", build_fml_client_hello(2))
-            await self.send_custom_payload("FML|HS", build_fml_mod_list(self._handshake_mods))
-            return "WAITINGSERVERDATA"
-        if kind == "mod_list":
-            self.server_mods = message["mods"]
-            self._update_item_format(self.server_mods)
-            if self.server_mods and not self.client_mods and self.server_mods != self._handshake_mods:
-                self._save_cached_mod_list(self.server_mods)
-            self._log(
-                f"FML server mod list received ({len(self.server_mods)} mods), "
-                "receiving item registry (may take 30-90s on large modpacks)..."
-            )
-            await self.send_custom_payload("FML|HS", build_fml_handshake_ack(2))
-            return "WAITINGSERVERCOMPLETE"
-        if kind == "mod_id_data":
-            self.inventory.update_item_registry(extract_item_registry(message["mod_ids"]))
-            self._log(
-                f"FML item registry loaded ({len(self.inventory.item_registry)} items), finalizing join..."
-            )
-            await self.send_custom_payload("FML|HS", build_fml_handshake_ack(3))
-            return "PENDINGCOMPLETE"
-        if kind == "handshake_ack":
-            if message["phase"] == 2:
-                await self.send_custom_payload("FML|HS", build_fml_handshake_ack(4))
-                return "COMPLETE"
-            if message["phase"] == 3:
-                await self.send_custom_payload("FML|HS", build_fml_handshake_ack(5))
-                return "DONE"
-        return state
+        return await step_fml_handshake(self, data, state)
 
     def register_channel_handler(self, channel: str, handler: Callable[[bytes], Any]) -> None:
         if not isinstance(channel, str) or not 1 <= len(channel) <= 20:
@@ -1493,26 +1506,13 @@ class GtnhClient:
         if hook not in hooks:
             hooks.append(hook)
 
-    def register_online_hook(self, hook: Callable[[], None]) -> None:
-        self._append_unique(self._on_online_hooks, hook)
-
-    def register_disconnect_hook(self, hook: Callable[[], Any]) -> None:
-        self._append_unique(self._on_disconnect_hooks, hook)
-
-    def register_before_stop_hook(self, hook: Callable[[], Awaitable[None]]) -> None:
-        self._append_unique(self._on_before_stop_hooks, hook)
-
-    def register_window_open_hook(self, hook: Callable[[int, str, int], Any]) -> None:
-        self._append_unique(self._on_window_open_hooks, hook)
-
-    def register_window_close_hook(self, hook: Callable[[int], Any]) -> None:
-        self._append_unique(self._on_window_close_hooks, hook)
-
-    def register_window_slots_hook(self, hook: Callable[[int], Any]) -> None:
-        self._append_unique(self._on_window_slots_hooks, hook)
-
-    def register_dimension_change_hook(self, hook: Callable[[int], Any]) -> None:
-        self._append_unique(self._on_dimension_change_hooks, hook)
+    def register_online_hook(self, hook: Callable[[], None]) -> None: self._append_unique(self._on_online_hooks, hook)
+    def register_disconnect_hook(self, hook: Callable[[], Any]) -> None: self._append_unique(self._on_disconnect_hooks, hook)
+    def register_before_stop_hook(self, hook: Callable[[], Awaitable[None]]) -> None: self._append_unique(self._on_before_stop_hooks, hook)
+    def register_window_open_hook(self, hook: Callable[[int, str, int], Any]) -> None: self._append_unique(self._on_window_open_hooks, hook)
+    def register_window_close_hook(self, hook: Callable[[int], Any]) -> None: self._append_unique(self._on_window_close_hooks, hook)
+    def register_window_slots_hook(self, hook: Callable[[int], Any]) -> None: self._append_unique(self._on_window_slots_hooks, hook)
+    def register_dimension_change_hook(self, hook: Callable[[int], Any]) -> None: self._append_unique(self._on_dimension_change_hooks, hook)
 
     _SENSITIVE_CMD_RE = re.compile(r"^/(login|l|register|reg|changepassword|cp)\b", re.IGNORECASE)
 
@@ -1678,20 +1678,11 @@ class GtnhClient:
             wait_confirm=wait_confirm, timeout=timeout,
         )
 
-    async def swap_or_move(self, from_slot: int, to_slot: int) -> dict[str, Any]:
-        return await self.inventory.swap_or_move(self.send_packet, from_slot, to_slot)
-
-    async def select_hotbar(self, hotbar_index: int) -> dict[str, Any]:
-        return await self.inventory.select_hotbar(self.send_packet, hotbar_index)
-
-    async def drop_slot(self, slot: int, *, drop_all: bool = False) -> dict[str, Any]:
-        return await self.inventory.drop_slot(self.send_packet, slot, drop_all=drop_all)
-
-    async def use_held_item(self) -> dict[str, Any]:
-        return await self.inventory.use_held_item(self.send_packet)
-
-    async def shift_click_window_slot(self, window_id: int, slot: int, timeout: float = 3.0) -> dict[str, Any]:
-        return await self.inventory.shift_click_window_slot(self.send_packet, window_id, slot, timeout=timeout)
+    async def swap_or_move(self, from_slot: int, to_slot: int) -> dict[str, Any]: return await self.inventory.swap_or_move(self.send_packet, from_slot, to_slot)
+    async def select_hotbar(self, hotbar_index: int) -> dict[str, Any]: return await self.inventory.select_hotbar(self.send_packet, hotbar_index)
+    async def drop_slot(self, slot: int, *, drop_all: bool = False) -> dict[str, Any]: return await self.inventory.drop_slot(self.send_packet, slot, drop_all=drop_all)
+    async def use_held_item(self) -> dict[str, Any]: return await self.inventory.use_held_item(self.send_packet)
+    async def shift_click_window_slot(self, window_id: int, slot: int, timeout: float = 3.0) -> dict[str, Any]: return await self.inventory.shift_click_window_slot(self.send_packet, window_id, slot, timeout=timeout)
 
 
 for _client_attr, _tracker_attr in _TELEMETRY_ALIASES.items():

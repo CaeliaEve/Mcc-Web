@@ -29,10 +29,10 @@ VALID_CHANNEL_TYPES = ("discord", "telegram", "webhook")
 VALID_EVENT_TYPES = (
     "online", "offline", "relog_exhausted", "ms_auth_code", "vending_autobuy",
     "vending_error", "quest_claimable", "block_keeper_error", "chat_keyword",
-    "low_health", "player_died", "low_tps", "nearby_player",
+    "low_health", "player_died", "low_tps", "nearby_player", "moon_phase",
 )
 EVENT_TYPES = VALID_EVENT_TYPES
-DEFAULT_EVENTS = [ev for ev in VALID_EVENT_TYPES if ev not in ("online", "nearby_player")]
+DEFAULT_EVENTS = [ev for ev in VALID_EVENT_TYPES if ev not in ("online", "nearby_player", "moon_phase")]
 VALID_LANGS = ("en", "zh-CN")
 SAFE_TELEGRAM_COMMANDS = ("help", "status", "start", "stop", "relog", "claim")
 
@@ -221,6 +221,7 @@ def to_public_channel(channel: dict) -> dict:
         "events": list(channel["events"]),
         "keywords": [redact_secrets(value, sensitive) for value in channel["keywords"]],
         "cooldown_seconds": channel["cooldown_seconds"],
+        "moon_lead_minutes": channel.get("moon_lead_minutes", 10),
         "has_secret": bool(secret),
         "masked_target": mask_channel_target(channel),
         "masked_secret": "***" if secret else "",
@@ -290,6 +291,9 @@ def _normalize_channel(raw: dict, *, allow_private_urls: bool) -> dict:
     cooldown = raw.get("cooldown_seconds", 30)
     if type(cooldown) is not int or not 0 <= cooldown <= 3600:
         raise ValueError("cooldown_seconds must be an integer from 0 to 3600")
+    moon_lead = raw.get("moon_lead_minutes", 10)
+    if type(moon_lead) is not int or not 1 <= moon_lead <= 60:
+        raise ValueError("moon_lead_minutes must be an integer from 1 to 60")
     events = _strings(raw.get("events", DEFAULT_EVENTS), "events")
     if any(event not in VALID_EVENT_TYPES for event in events):
         raise ValueError("Unknown notification event type")
@@ -307,6 +311,7 @@ def _normalize_channel(raw: dict, *, allow_private_urls: bool) -> dict:
         "name": name.strip(), "type": kind, "enabled": enabled, "lang": lang,
         "instances": _strings(raw.get("instances", []), "instances"),
         "events": events, "keywords": keywords, "cooldown_seconds": cooldown,
+        "moon_lead_minutes": moon_lead,
     }
     if kind == "telegram":
         token = raw.get("bot_token")
@@ -427,6 +432,10 @@ _MESSAGES = {
         ("Nearby player detected", "Another player entered your visual range."),
         ("发现周边玩家", "有其他玩家进入了当前视距范围。"),
     ),
+    "moon_phase": (
+        ("Full Moon approaching", "A Minecraft Full Moon night is arriving soon."),
+        ("满月即将到来", "游戏内满月之夜即将降临。"),
+    ),
     "test": (
         ("Notification test", "This is a test message from MCC-web."),
         ("通知测试", "这是一条来自 MCC-web 的测试消息。"),
@@ -446,6 +455,8 @@ _FIELD_LABELS = {
     "dim": ("Dimension", "维度"), "coords": ("Coordinates", "坐标"),
     "x": ("X", "X"), "y": ("Y", "Y"), "z": ("Z", "Z"),
     "distance": ("Distance", "距离"),
+    "day": ("Game Day", "游戏天数"), "clock": ("World Time", "世界时间"),
+    "moon_phase": ("Moon Phase", "月相"), "eta": ("Full Moon ETA", "距满月入夜"),
 }
 _SEVERITY_COLORS = {"info": 0x3498DB, "success": 0x2ECC71, "warning": 0xF1C40F, "error": 0xE74C3C}
 
@@ -580,6 +591,21 @@ def _format_event_message(event: NotificationEvent, language: int) -> tuple[str,
                 body = f"玩家 {player} 进入了当前视距范围（{'，'.join(details_zh)}）。"
             else:
                 body = f"玩家 {player} 进入了当前视距范围。"
+    elif event.event_type == "moon_phase":
+        day = f.get("day")
+        clock = _text(f.get("clock"))
+        eta_sec = f.get("full_moon_eta_sec")
+        if f.get("is_full_moon_night") is True or eta_sec == 0:
+            body = (
+                f"Full Moon night has begun (Day {day}, {clock}).",
+                f"满月之夜已降临（第 {day} 天，{clock}）。",
+            )[language]
+        elif isinstance(eta_sec, (int, float)) and eta_sec > 0:
+            mins = max(1, round(eta_sec / 60))
+            body = (
+                f"Full Moon night arrives in ~{mins} min (Day {day}, {clock}).",
+                f"距离满月入夜约 {mins} 分钟（第 {day} 天，{clock}）。",
+            )[language]
     return title, body
 
 
@@ -598,6 +624,8 @@ def _format_payload(channel: dict, event: NotificationEvent) -> dict:
     has_xyz = all(k in raw_fields and raw_fields[k] is not None for k in ("x", "y", "z"))
     fields: dict[str, Any] = {"instance": event.instance_name or event.instance_id}
     for key, value in raw_fields.items():
+        if key in ("full_moon_epoch", "full_moon_eta_sec", "is_full_moon_night"):
+            continue
         if has_xyz and key in ("y", "z"):
             continue
         if has_xyz and key == "x":
@@ -706,6 +734,7 @@ class NotificationManager:
         self._history: deque[dict] = deque(maxlen=20)
         self._instance_state: dict[str, _InstanceState] = {}
         self._last_delivery: dict[tuple[Any, ...], float] = {}
+        self._moon_notified_epochs: set[tuple[str, str | None, int]] = set()
         self._queue: asyncio.Queue[NotificationEvent] = asyncio.Queue(maxsize=_QUEUE_SIZE)
         self._http_session_factory = http_session_factory
         self._session: aiohttp.ClientSession | None = None
@@ -823,6 +852,7 @@ class NotificationManager:
             return False
         self._save({key: value for key, value in self._channels.items() if key != channel_id})
         self._last_delivery = {key: stamp for key, stamp in self._last_delivery.items() if key[0] != channel_id}
+        self._moon_notified_epochs = {item for item in self._moon_notified_epochs if item[0] != channel_id}
         self._sync_pollers()
         return True
 
@@ -833,12 +863,14 @@ class NotificationManager:
         self._last_delivery = {
             key: stamp for key, stamp in self._last_delivery.items() if key[0] in valid_ids
         }
+        self._moon_notified_epochs = {item for item in self._moon_notified_epochs if item[0] in valid_ids}
         self._sync_pollers()
         return self.list_channels()
 
     def forget_instance(self, inst_id: str) -> None:
         self._instance_state.pop(inst_id, None)
         self._last_delivery = {key: stamp for key, stamp in self._last_delivery.items() if key[1] != inst_id}
+        self._moon_notified_epochs = {item for item in self._moon_notified_epochs if item[1] != inst_id}
 
     def handle_instance_event(self, inst_id: str, instance_name: str, event_type: str, data: Any) -> None:
         def emit(kind: str, severity: str, **fields: Any) -> None:
@@ -954,6 +986,35 @@ class NotificationManager:
             if (dist := _metric(payload.get("distance"))) is not None:
                 fields["distance"] = dist
             emit("nearby_player", "warning", **fields)
+        elif event_type == "moon_phase":
+            if payload.get("daylight_frozen") is True:
+                return
+            eta = _metric(payload.get("full_moon_eta_sec"))
+            epoch = payload.get("full_moon_epoch")
+            if eta is None or eta < 0 or eta > 3600 or type(epoch) is not int:
+                return
+            eligible = any(
+                _subscribed(ch, inst_id, "moon_phase")
+                and eta <= ch.get("moon_lead_minutes", 10) * 60
+                and (cid, inst_id, epoch) not in self._moon_notified_epochs
+                for cid, ch in self._channels.items()
+            )
+            if not eligible:
+                return
+            eta_sec = int(round(eta))
+            is_now = bool(payload.get("is_full_moon_night")) or eta_sec == 0
+            eta_label = "Now" if is_now else f"{max(1, round(eta_sec / 60))}m"
+            phase_text = f"{_text(payload.get('moon_phase_emoji'))} {_text(payload.get('moon_phase_key'))}".strip()
+            fields = {
+                "day": _count(payload.get("day")) or 1,
+                "clock": _text(payload.get("clock")) or "06:00",
+                "moon_phase": phase_text or "full_moon",
+                "eta": eta_label,
+                "full_moon_eta_sec": eta_sec,
+                "full_moon_epoch": epoch,
+                "is_full_moon_night": is_now,
+            }
+            emit("moon_phase", "info", **fields)
 
     def enqueue_event(self, event: NotificationEvent) -> None:
         if not self._closing:
@@ -1236,6 +1297,25 @@ class NotificationManager:
                 for channel_id in tuple(self._channels):
                     channel = self._channels.get(channel_id)
                     if channel is None or not _subscribed(channel, event.instance_id, event.event_type):
+                        continue
+                    if event.event_type == "moon_phase":
+                        eta_sec = event.fields.get("full_moon_eta_sec")
+                        epoch = event.fields.get("full_moon_epoch")
+                        lead_sec = channel.get("moon_lead_minutes", 10) * 60
+                        if (
+                            not isinstance(eta_sec, (int, float))
+                            or eta_sec < 0
+                            or eta_sec > lead_sec
+                            or type(epoch) is not int
+                        ):
+                            continue
+                        moon_key = (channel_id, event.instance_id, epoch)
+                        if moon_key in self._moon_notified_epochs:
+                            continue
+                        if len(self._moon_notified_epochs) >= 2048:
+                            self._moon_notified_epochs.clear()
+                        self._moon_notified_epochs.add(moon_key)
+                        await self._deliver(channel, event)
                         continue
                     if event.event_type == "nearby_player":
                         key: tuple[Any, ...] = (

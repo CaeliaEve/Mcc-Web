@@ -729,6 +729,56 @@ html[data-theme="classic"] #btn-telemetry-nearby.is-nearby-online {
   font-variant-numeric: tabular-nums;
 }
 
+.mc-astro-badge {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.mc-astro-badge.is-full-moon {
+  border-color: var(--mc-gold);
+  color: var(--mc-gold);
+}
+
+html[data-theme="classic"] .mc-astro-badge.is-full-moon {
+  border-color: #9e6a00;
+  color: #6b4500;
+}
+
+.mc-astro-popover {
+  inset: calc(100% + 4px) auto auto 0;
+  width: min(300px, calc(100vw - 24px));
+}
+
+.mc-astro-grid {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+}
+
+.mc-astro-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 6px;
+  border: 1px solid var(--mc-border-inner);
+  background: var(--mc-bg-deep);
+  font-size: 12px;
+}
+
+.mc-astro-row dt {
+  color: var(--mc-text-secondary);
+}
+
+.mc-astro-row dd {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--mc-text-primary);
+  text-align: right;
+}
+
 .mc-drawer-backdrop {
   z-index: 80;
 }

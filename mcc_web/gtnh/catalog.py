@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
 import sys
@@ -11,7 +12,7 @@ from collections import OrderedDict
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 _MC_COLOR_RE = re.compile(r"\u00a7.")
 _ICON_KEY_RE = re.compile(r"^[A-Za-z0-9_.-]{1,128}$")
@@ -82,7 +83,10 @@ class ItemCatalog:
         self._db_path = Path(db_path) if db_path else None
         self._icons_tar_path = Path(icons_tar_path) if icons_tar_path else None
         self._lock = threading.Lock()
+        self._icon_io_lock = threading.Lock()
         self._conn: sqlite3.Connection | None = None
+        self._icons_fd: int | None = None
+        self._icons_fh: BinaryIO | None = None
         self._cache: OrderedDict[tuple[str, int, str | None], CatalogItem | None] = OrderedDict()
         self._icon_exists_cache: OrderedDict[str, tuple[int, int] | None] = OrderedDict()
         self.available = False
@@ -126,6 +130,66 @@ class ItemCatalog:
         self.icons_available = bool(
             icon_count and self._icons_tar_path is not None and self._icons_tar_path.is_file()
         )
+        if self.icons_available:
+            self._ensure_icons_handle()
+
+    def _close_icons_handle_locked(self) -> None:
+        if self._icons_fd is not None:
+            fd = self._icons_fd
+            self._icons_fd = None
+            with suppress(OSError):
+                os.close(fd)
+        if self._icons_fh is not None:
+            fh = self._icons_fh
+            self._icons_fh = None
+            with suppress(OSError):
+                fh.close()
+
+    def _open_icons_handle_locked(self) -> bool:
+        if self._icons_tar_path is None:
+            return False
+        if hasattr(os, "pread"):
+            if self._icons_fd is not None:
+                return True
+            try:
+                self._icons_fd = os.open(os.fspath(self._icons_tar_path), os.O_RDONLY)
+                return True
+            except OSError:
+                self._icons_fd = None
+                return False
+        if self._icons_fh is not None and not self._icons_fh.closed:
+            return True
+        try:
+            self._icons_fh = self._icons_tar_path.open("rb")
+            return True
+        except OSError:
+            self._icons_fh = None
+            return False
+
+    def _ensure_icons_handle(self) -> bool:
+        if self._icons_tar_path is None:
+            return False
+        if hasattr(os, "pread"):
+            if self._icons_fd is not None:
+                return True
+        elif self._icons_fh is not None and not self._icons_fh.closed:
+            return True
+        with self._icon_io_lock:
+            return self._open_icons_handle_locked()
+
+    @staticmethod
+    def _pread_exact(fd: int, offset: int, size: int) -> bytes:
+        chunks: list[bytes] = []
+        remaining = size
+        pos = offset
+        while remaining > 0:
+            chunk = os.pread(fd, remaining, pos)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+            pos += len(chunk)
+        return b"".join(chunks)
 
     def _row_to_item(self, row: sqlite3.Row) -> CatalogItem:
         raw_tip = row["tooltip_zh"]
@@ -296,12 +360,27 @@ class ItemCatalog:
         offset, size = loc
         if offset < 0 or not (0 < size <= _MAX_ICON_BYTES):
             return None
+        if not self._ensure_icons_handle():
+            return None
         try:
-            with self._icons_tar_path.open("rb") as fh:
+            if hasattr(os, "pread"):
+                fd = self._icons_fd
+                if fd is None:
+                    return None
+                data = self._pread_exact(fd, offset, size)
+                return data if len(data) == size else None
+            with self._icon_io_lock:
+                if (self._icons_fh is None or self._icons_fh.closed) and not self._open_icons_handle_locked():
+                    return None
+                fh = self._icons_fh
+                if fh is None:
+                    return None
                 fh.seek(offset)
                 data = fh.read(size)
             return data if len(data) == size else None
         except OSError:
+            with self._icon_io_lock:
+                self._close_icons_handle_locked()
             return None
 
     def stats(self) -> dict[str, Any]:
@@ -321,7 +400,13 @@ class ItemCatalog:
                 except sqlite3.Error:
                     pass
                 self._conn = None
+            with self._icon_io_lock:
+                self._close_icons_handle_locked()
             self.available = False
             self.icons_available = False
             self._cache.clear()
             self._icon_exists_cache.clear()
+
+    def __del__(self) -> None:
+        with suppress(Exception):
+            self.close()

@@ -3,19 +3,24 @@
 from __future__ import annotations
 
 import asyncio
+from contextvars import ContextVar
+from email.utils import parsedate_to_datetime
 import hashlib
 import json
 import math
 import os
 import tempfile
-from collections.abc import AsyncIterator, Awaitable, Callable
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from inspect import isawaitable
 from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 from uuid import UUID
+from weakref import WeakKeyDictionary
 
 import aiohttp
 from cryptography.exceptions import UnsupportedAlgorithm
@@ -31,6 +36,116 @@ _MINECRAFT_SERVICES = "https://api.minecraftservices.com"
 _SESSION_SERVER = "https://sessionserver.mojang.com"
 _HTTP_ERRORS = (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError, RuntimeError)
 _AuthPrompt = Callable[[str, str], Awaitable[None] | None]
+
+_AUTH_MIN_INTERVAL = 3.0
+_AUTH_429_TIERS: tuple[float, ...] = (60.0, 180.0, 360.0, 600.0)
+_AUTH_RETRY_AFTER_MIN = 30.0
+_AUTH_RETRY_AFTER_MAX = 900.0
+
+
+@dataclass
+class _AuthRateState:
+    last_attempt_at: float = 0.0
+    cooldown_until: float = 0.0
+    consecutive_429: int = 0
+
+
+_AUTH_RATE_STATES: dict[tuple[str, str, str], _AuthRateState] = {}
+_AUTH_LOOP_LOCKS: WeakKeyDictionary[asyncio.AbstractEventLoop, dict[tuple[str, str, str], asyncio.Lock]] = (
+    WeakKeyDictionary()
+)
+_LAST_RETRY_AFTER: ContextVar[float | None] = ContextVar("_last_retry_after", default=None)
+
+
+def reset_auth_rate_limits() -> None:
+    """Clear per-account auth single-flight timing and 429 cooldown state (primarily for tests)."""
+    _AUTH_RATE_STATES.clear()
+    _AUTH_LOOP_LOCKS.clear()
+
+
+def _parse_retry_after(raw: str | None) -> float | None:
+    if not raw or not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+    try:
+        seconds = float(text)
+    except ValueError:
+        try:
+            dt = parsedate_to_datetime(text)
+        except (TypeError, ValueError, IndexError, OverflowError):
+            return None
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        seconds = (dt - datetime.now(timezone.utc)).total_seconds()
+    if not math.isfinite(seconds):
+        return None
+    return max(_AUTH_RETRY_AFTER_MIN, min(_AUTH_RETRY_AFTER_MAX, float(seconds)))
+
+
+def _auth_rate_key(account_type: str, auth_host: str, identity: str) -> tuple[str, str, str]:
+    return (
+        account_type.strip().lower(),
+        auth_host.strip().lower(),
+        identity.strip().casefold(),
+    )
+
+
+def _get_auth_lock(key: tuple[str, str, str]) -> asyncio.Lock:
+    loop = asyncio.get_running_loop()
+    bucket = _AUTH_LOOP_LOCKS.get(loop)
+    if bucket is None:
+        bucket = {}
+        _AUTH_LOOP_LOCKS[loop] = bucket
+    lock = bucket.get(key)
+    if lock is None:
+        lock = asyncio.Lock()
+        bucket[key] = lock
+    return lock
+
+
+def _record_429_backoff(key: tuple[str, str, str], header_retry_after: float | None) -> float:
+    state = _AUTH_RATE_STATES.setdefault(key, _AuthRateState())
+    tier_idx = min(state.consecutive_429, len(_AUTH_429_TIERS) - 1)
+    state.consecutive_429 += 1
+    delay = header_retry_after if header_retry_after is not None else _AUTH_429_TIERS[tier_idx]
+    delay = max(_AUTH_RETRY_AFTER_MIN, min(_AUTH_RETRY_AFTER_MAX, float(delay)))
+    state.cooldown_until = max(state.cooldown_until, time.monotonic() + delay)
+    return delay
+
+
+@asynccontextmanager
+async def _auth_single_flight(key: tuple[str, str, str]) -> AsyncIterator[None]:
+    """Serialize auth attempts per account key, enforce min spacing, and honor active 429 cooldown."""
+    lock = _get_auth_lock(key)
+    async with lock:
+        state = _AUTH_RATE_STATES.setdefault(key, _AuthRateState())
+        now = time.monotonic()
+        if state.cooldown_until > now:
+            remaining = max(1.0, state.cooldown_until - now)
+            raise AuthError(
+                f"Authentication rate-limited (HTTP 429 cooldown: {int(math.ceil(remaining))}s remaining).",
+                retryable=True,
+                retry_after=remaining,
+            )
+        min_gap = max(0.0, float(_AUTH_MIN_INTERVAL))
+        if min_gap > 0.0 and state.last_attempt_at > 0.0:
+            elapsed = now - state.last_attempt_at
+            if elapsed < min_gap:
+                await asyncio.sleep(min_gap - elapsed)
+        state.last_attempt_at = time.monotonic()
+        try:
+            yield
+        except AuthError as err:
+            if err.status_code == 429:
+                delay = _record_429_backoff(key, err.retry_after)
+                err.retry_after = delay
+                err.retryable = True
+            raise
+        else:
+            state.consecutive_429 = 0
+            state.cooldown_until = 0.0
 
 
 def _default_ms_client_id() -> str:
@@ -82,9 +197,18 @@ def get_auth_egress_status() -> dict[str, Any]:
 class AuthError(Exception):
     """An authentication failure safe to display to the user."""
 
-    def __init__(self, message: str, *, retryable: bool = False) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        retryable: bool = False,
+        retry_after: float | None = None,
+        status_code: int | None = None,
+    ) -> None:
         super().__init__(message)
         self.retryable = bool(retryable)
+        self.retry_after: float | None = float(retry_after) if retry_after is not None else None
+        self.status_code: int | None = int(status_code) if status_code is not None else None
 
 
 @dataclass
@@ -142,8 +266,12 @@ async def _request(request, url: str, stage: str, *, read_json: bool = True, **k
     proxy = get_auth_proxy()
     if proxy:
         kwargs.setdefault("proxy", proxy)
+    _LAST_RETRY_AFTER.set(None)
     try:
         async with request(url, allow_redirects=False, raise_for_status=False, **kwargs) as response:
+            headers = getattr(response, "headers", None)
+            raw_retry_after = headers.get("Retry-After") if isinstance(headers, Mapping) else None
+            _LAST_RETRY_AFTER.set(_parse_retry_after(raw_retry_after))
             data = None
             if read_json:
                 try:
@@ -171,9 +299,12 @@ def _ok(status: int, stage: str, data: object = None) -> None:
     if not 200 <= status < 300:
         detail = _error_detail(data)
         suffix = f": {detail}" if detail else "."
+        retry_after = _LAST_RETRY_AFTER.get() if status == 429 else None
         raise AuthError(
             f"{stage} failed (HTTP {status}){suffix}",
             retryable=status >= 500 or status == 429,
+            retry_after=retry_after,
+            status_code=status,
         )
 
 
@@ -245,20 +376,23 @@ async def authenticate_yggdrasil(
 ) -> AuthSession:
     base = _authlib_base(authlib_server)
     stage = "Yggdrasil authentication"
-    async with _http_session(session) as client:
-        base = await _discover_authlib(client, base)
-        status, data = await _request(
-            client.post, f"{base}/authserver/authenticate", stage, json={
-                "agent": {"name": "Minecraft", "version": 1},
-                "username": login, "password": password, "requestUser": False,
-            },
+    auth_host = urlsplit(base).netloc or base
+    key = _auth_rate_key("yggdrasil", auth_host, login)
+    async with _auth_single_flight(key):
+        async with _http_session(session) as client:
+            base = await _discover_authlib(client, base)
+            status, data = await _request(
+                client.post, f"{base}/authserver/authenticate", stage, json={
+                    "agent": {"name": "Minecraft", "version": 1},
+                    "username": login, "password": password, "requestUser": False,
+                },
+            )
+        _ok(status, stage, data)
+        profile = data.get("selectedProfile")
+        return AuthSession(
+            _required_string(profile, "name", stage), _required_string(profile, "id", stage),
+            _required_string(data, "accessToken", stage), f"{base}/sessionserver", "yggdrasil",
         )
-    _ok(status, stage, data)
-    profile = data.get("selectedProfile")
-    return AuthSession(
-        _required_string(profile, "name", stage), _required_string(profile, "id", stage),
-        _required_string(data, "accessToken", stage), f"{base}/sessionserver", "yggdrasil",
-    )
 
 
 def _read_refresh_token(path: Path) -> str:
@@ -415,31 +549,34 @@ async def authenticate_microsoft(
     poll_timeout: float = 300.0,
 ) -> AuthSession:
     resolved_client_id = (client_id or "").strip() or _default_ms_client_id()
-    cached = await asyncio.to_thread(_read_refresh_token, token_cache_path)
-    async with _http_session(session) as client:
-        oauth = {}
-        if cached:
-            stage = "Microsoft token refresh"
-            status, data = await _request(
-                client.post, f"{_MS_OAUTH}/token", stage, data={
-                    "grant_type": "refresh_token", "client_id": resolved_client_id,
-                    "refresh_token": cached, "scope": _MS_SCOPE,
-                },
-            )
-            oauth_error = data.get("error")
-            if not (status in (400, 401) and isinstance(oauth_error, str) and oauth_error):
-                _ok(status, stage, data)
-                _required_string(data, "access_token", stage)
-                oauth = data
-        if oauth and not oauth.get("refresh_token"):
-            oauth["refresh_token"] = cached
-        if not oauth:
-            oauth = await _device_sign_in(client, resolved_client_id, on_auth_prompt, poll_timeout)
-        stage = "Microsoft token exchange"
-        refresh = _required_string(oauth, "refresh_token", stage)
-        auth = await _minecraft_session(client, _required_string(oauth, "access_token", stage))
-    await asyncio.to_thread(_write_token_cache, token_cache_path, refresh, auth)
-    return auth
+    identity = str(Path(token_cache_path).resolve())
+    key = _auth_rate_key("microsoft", "login.microsoftonline.com", identity)
+    async with _auth_single_flight(key):
+        cached = await asyncio.to_thread(_read_refresh_token, token_cache_path)
+        async with _http_session(session) as client:
+            oauth = {}
+            if cached:
+                stage = "Microsoft token refresh"
+                status, data = await _request(
+                    client.post, f"{_MS_OAUTH}/token", stage, data={
+                        "grant_type": "refresh_token", "client_id": resolved_client_id,
+                        "refresh_token": cached, "scope": _MS_SCOPE,
+                    },
+                )
+                oauth_error = data.get("error")
+                if not (status in (400, 401) and isinstance(oauth_error, str) and oauth_error):
+                    _ok(status, stage, data)
+                    _required_string(data, "access_token", stage)
+                    oauth = data
+            if oauth and not oauth.get("refresh_token"):
+                oauth["refresh_token"] = cached
+            if not oauth:
+                oauth = await _device_sign_in(client, resolved_client_id, on_auth_prompt, poll_timeout)
+            stage = "Microsoft token exchange"
+            refresh = _required_string(oauth, "refresh_token", stage)
+            auth = await _minecraft_session(client, _required_string(oauth, "access_token", stage))
+        await asyncio.to_thread(_write_token_cache, token_cache_path, refresh, auth)
+        return auth
 
 
 async def authenticate_from_config(

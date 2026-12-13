@@ -16,6 +16,7 @@ from ..context import (
     _check_cookie_origin,
     _request_token,
     _set_security_headers,
+    parse_query_bool,
     parse_since_seq,
 )
 from ..gtnh.client import GtnhClient
@@ -41,9 +42,14 @@ class _WebSocketSession:
         request: web.Request,
         config: ConfigManager,
         instance: str,
+        *,
+        lazy: bool = False,
+        active_tab: str = "terminal",
     ) -> None:
         self.ws = ws
         self.instance = instance
+        self.lazy = bool(lazy)
+        self.active_tab = str(active_tab or "terminal")
         self.token = _request_token(request)
         self.token_hash = _token_digest(self.token)
         self._transport = request.transport
@@ -446,7 +452,14 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
             await ws.close(code=4404, message=b"Instance not found", drain=False)
             return ws
 
-        session = ws_clients[ws] = _WebSocketSession(ws, request, config_mgr, inst_id)
+        try:
+            lazy_mode = parse_query_bool(request.query.get("lazy"), False)
+        except ValueError:
+            lazy_mode = False
+        initial_tab = (request.query.get("tab") or "terminal").strip() or "terminal"
+        session = ws_clients[ws] = _WebSocketSession(
+            ws, request, config_mgr, inst_id, lazy=lazy_mode, active_tab=initial_tab,
+        )
 
         def unknown_instance(instance: Any) -> None:
             session.enqueue({
@@ -488,8 +501,20 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
                         unknown_instance(target)
                         continue
                     session.instance = target
+                    if isinstance(data.get("tab"), str) and data["tab"].strip():
+                        session.active_tab = data["tab"].strip()
                     switch_since = parse_since_seq(data.get("since_seq"))
                     ctx.enqueue_initial_state(session, target, pm, since_seq=switch_since)
+                elif action == "subscribe_view":
+                    raw_tab = data.get("tab")
+                    if isinstance(raw_tab, str) and raw_tab.strip():
+                        session.active_tab = raw_tab.strip()
+                    target_id = data.get("instance", session.instance)
+                    pm = instance_mgr.get_instance(target_id) if isinstance(target_id, str) else None
+                    if pm is None:
+                        unknown_instance(target_id)
+                        continue
+                    ctx.enqueue_view_snapshot(session, target_id, pm, session.active_tab)
                 elif action in ("get_status", "send"):
                     pm = instance_mgr.get_instance(current) if isinstance(current, str) else None
                     if pm is None:

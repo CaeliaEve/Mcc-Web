@@ -1379,3 +1379,40 @@ class TestFrontend(AioHTTPTestCase):
         """
         result = subprocess.run([node, "-"], input=script, encoding="utf-8", capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    async def test_v07_phase2_observatory_and_lazy_ws_contracts(self):
+        html = await self._get_text("/")
+        app = await self._get_app_bundle()
+        views = await self._get_views_bundle()
+        css = await self._get_css_bundle()
+        i18n = await self._get_text(I18N_JS)
+        index = IndexMarkup(html)
+
+        for element_id in (
+            "telemetry-astro-badge", "telemetry-astro-popover", "telemetry-astro-title",
+            "btn-close-astro-popover", "telemetry-astro-details", "telemetry-astro-empty",
+            "alert-ev-moon-phase", "alert-ch-moon-lead-wrap", "alert-ch-moon-lead",
+        ):
+            with self.subTest(element_id=element_id):
+                self.assertIn(element_id, index.ids)
+        self.assertEqual(index.elements["alert-ev-moon-phase"][1].get("value"), "moon_phase")
+        self.assertEqual(index.elements["alert-ch-moon-lead"][1].get("min"), "1")
+        self.assertEqual(index.elements["alert-ch-moon-lead"][1].get("max"), "60")
+
+        for token in (
+            "status.probing_slp", "status.authenticating", "status.reconnecting",
+            "action: 'subscribe_view'", "type === 'fleet_digest'", "case 'inventory_summary':",
+            "setAstroPopover", "receiveFleetDigest", "moon_lead_minutes",
+        ):
+            with self.subTest(app_token=token):
+                self.assertIn(token, app)
+        self.assertIn("if (type === 'inventory_summary')", views)
+
+        for selector in (r"\.mc-astro-badge\s*\{", r"\.mc-astro-popover\s*\{", r"\.mc-astro-row\s*\{"):
+            self.assertRegex(css, selector)
+        for key in (
+            "status.probing_slp", "status.authenticating", "status.reconnecting",
+            "telemetry.astro_title", "telemetry.astro_frozen", "telemetry.moon.full_moon",
+            "telemetry.moon.new_moon", "alerts.event.moon_phase", "alerts.moon_lead",
+        ):
+            self.assertIn(f"'{key}'", i18n)

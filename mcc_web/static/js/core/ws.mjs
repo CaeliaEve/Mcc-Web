@@ -22,6 +22,7 @@ const wsHandlers = {
   receiveDeviceGui: null,
   receiveAuthPrompt: null,
   receiveTelemetry: null,
+  receiveFleetDigest: null,
 };
 
 export function configureWsHandlers(handlers) {
@@ -45,6 +46,15 @@ const receiveDeviceGui = (id, contents) => wsHandlers.receiveDeviceGui?.(id, con
 const receiveAuthPrompt = (id, contents) => wsHandlers.receiveAuthPrompt?.(id, contents);
 const receiveTelemetry = (id, contents, partial) => wsHandlers.receiveTelemetry?.(id, contents, partial);
 
+export function sendSubscribeView(tab = appState.activeTab) {
+  if (!socket || socket.readyState !== WebSocket.OPEN || appState.activeId == null) return;
+  socket.send(JSON.stringify({
+    action: 'subscribe_view',
+    instance: appState.activeId,
+    tab: String(tab || 'terminal'),
+  }));
+}
+
 export function sendSwitch(ws) {
   const activeId = appState.activeId;
   if (activeId == null) return;
@@ -53,6 +63,7 @@ export function sendSwitch(ws) {
   clearConsole();
   if (cached?.length) appendLogs(cached);
   const payload = { action: 'switch_instance', target_instance: activeId, instance: activeId };
+  if (appState.activeTab && appState.activeTab !== 'terminal') payload.tab = appState.activeTab;
   if (sinceSeq > 0) payload.since_seq = sinceSeq;
   ws.send(JSON.stringify(payload));
 }
@@ -75,6 +86,8 @@ export function connectSocket() {
   const url = new URL('/ws', window.location.href);
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
   url.searchParams.set('instance', initialId);
+  url.searchParams.set('lazy', '1');
+  url.searchParams.set('tab', appState.activeTab || 'terminal');
   if (sinceSeq > 0) url.searchParams.set('since_seq', String(sinceSeq));
   const ws = new WebSocket(url);
   socket = ws;
@@ -129,6 +142,11 @@ export function handleWsMessage(message) {
   const { type: eventType, event, data, payload, instance_id: instanceId, instance, ...fields } = message;
   const type = eventType ?? event;
   const contents = data ?? payload ?? fields;
+  if (type === 'fleet_digest') {
+    const items = Array.isArray(message.items) ? message.items : (Array.isArray(contents) ? contents : []);
+    wsHandlers.receiveFleetDigest?.(items);
+    return;
+  }
   if (type === 'instance_created') {
     loadInstances().catch(reportError);
     return;
@@ -193,6 +211,7 @@ export function handleWsMessage(message) {
       receiveTelemetry(id, contents, false);
       break;
     case 'inventory':
+    case 'inventory_summary':
     case 'container':
     case 'quests':
     case 'vending':

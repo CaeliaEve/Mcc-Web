@@ -27,8 +27,9 @@ import {
   receiveDeviceGui, renderAfkStatus, resetAfkFormState, saveAfk,
 } from './afk.mjs';
 import {
-  isNearbyPopoverOpen, isPlayersPopoverOpen, receiveTelemetry, renderTelemetry,
-  setNearbyPopover, setPlayersPopover, telemetryStates, triggerRespawn,
+  isAstroPopoverOpen, isNearbyPopoverOpen, isPlayersPopoverOpen, receiveTelemetry,
+  renderTelemetry, setAstroPopover, setNearbyPopover, setPlayersPopover,
+  telemetryStates, triggerRespawn,
 } from './telemetry.mjs';
 import {
   bindAlertsControls, closeAlertForm, closeAlerts, getAlertsState,
@@ -51,7 +52,7 @@ import {
   activateTab, addInstance, cancelAddInstance, cancelEditInstance,
   changeLifecycle, closeEditInstance, dismissInstancePing, getEditingInstanceId,
   loadInstances, markAddAutostartTouched, pingActiveInstance, pingStates,
-  receiveStatus, refreshDeletedInstance, renderActive, renderRoster,
+  receiveFleetDigest, receiveStatus, refreshDeletedInstance, renderActive, renderRoster,
   saveEditInstance, selectInstance, setAddInstance, setTab, switchMode,
   testModalServer, tickUptime, updateAddFields, updateEditFields,
 } from './roster.mjs';
@@ -65,6 +66,7 @@ function resetUiOnLogout() {
   closePacketTap();
   setPlayersPopover(false);
   setNearbyPopover(false);
+  setAstroPopover(false);
   setAddInstance(false);
   closeEditInstance();
   afkStates.clear();
@@ -169,6 +171,8 @@ function bindControls() {
   click(['btn-close-players-popover'], () => setPlayersPopover(false));
   click(['btn-telemetry-nearby'], () => setNearbyPopover(!isNearbyPopoverOpen()));
   click(['btn-close-nearby-popover'], () => setNearbyPopover(false));
+  click(['telemetry-astro-badge'], () => setAstroPopover(!isAstroPopoverOpen()));
+  click(['btn-close-astro-popover'], () => setAstroPopover(false));
   click(['btn-telemetry-respawn'], run(triggerRespawn));
   document.addEventListener('click', (event) => {
     if (isPlayersPopoverOpen() && !event.target.closest?.('#telemetry-players-popover, #btn-telemetry-players')) {
@@ -176,6 +180,9 @@ function bindControls() {
     }
     if (isNearbyPopoverOpen() && !event.target.closest?.('#telemetry-nearby-popover, #btn-telemetry-nearby')) {
       setNearbyPopover(false);
+    }
+    if (isAstroPopoverOpen() && !event.target.closest?.('#telemetry-astro-popover, #telemetry-astro-badge')) {
+      setAstroPopover(false);
     }
   });
   click(['btn-logout', 'drawer-btn-logout'], run(logout));
@@ -297,6 +304,7 @@ function bindControls() {
       else if (isVisible('about-modal')) closeAbout();
       else if (isPlayersPopoverOpen()) setPlayersPopover(false);
       else if (isNearbyPopoverOpen()) setNearbyPopover(false);
+      else if (isAstroPopoverOpen()) setAstroPopover(false);
       else if (isVisible('ms-auth-modal')) visible('ms-auth-modal', false);
       else if (isVisible('edit-instance-modal')) cancelEditInstance();
       else if (isVisible('add-instance-modal')) cancelAddInstance();
@@ -346,6 +354,7 @@ export function initApp() {
     receiveDeviceGui,
     receiveAuthPrompt,
     receiveTelemetry,
+    receiveFleetDigest,
   });
 
   window.GtnhApp = {

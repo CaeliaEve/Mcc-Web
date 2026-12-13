@@ -223,10 +223,43 @@ def create_app(
     )
     app[APP_CTX_KEY] = ctx
 
+    fleet_digest_task: Optional[asyncio.Task[None]] = None
+
+    async def _fleet_digest_loop() -> None:
+        last_frame: Optional[str] = None
+        last_sent_at = 0.0
+        while True:
+            await asyncio.sleep(2.0)
+            if not ws_clients:
+                last_frame = None
+                continue
+            try:
+                payload = {"type": "fleet_digest", "items": ctx.build_fleet_digest()}
+                frame = json.dumps(payload, ensure_ascii=False)
+                now = monotonic()
+                if frame != last_frame or (now - last_sent_at) >= 10.0:
+                    last_frame = frame
+                    last_sent_at = now
+                    for session in list(ws_clients.values()):
+                        if session.close_reason is None and not session.ws.closed:
+                            session.enqueue_raw(frame)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                continue
+
     async def on_startup(_app: web.Application) -> None:
+        nonlocal fleet_digest_task
         await notify_mgr.start()
+        fleet_digest_task = asyncio.create_task(_fleet_digest_loop())
 
     async def on_shutdown(_app: web.Application) -> None:
+        nonlocal fleet_digest_task
+        if fleet_digest_task is not None:
+            fleet_digest_task.cancel()
+            with suppress(asyncio.CancelledError, Exception):
+                await asyncio.wait_for(fleet_digest_task, timeout=2.0)
+            fleet_digest_task = None
         for pm, cb in list(proc_subscribers.values()):
             with suppress(Exception):
                 pm.unsubscribe(cb)

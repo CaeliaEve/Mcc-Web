@@ -9,11 +9,11 @@ import {
   playerName, renderPinBadge, reportError, run, serviceAddress, statusOf,
   tabs, updateTabBadges,
 } from '../core/api.mjs';
-import { connectSocket, getSocket, lastLogSeqByInstance, sendSwitch } from '../core/ws.mjs';
+import { connectSocket, getSocket, lastLogSeqByInstance, sendSubscribeView, sendSwitch } from '../core/ws.mjs';
 import { authPrompts, maybeOpenMsAuthModal, receiveAuthPrompt, renderAuthPrompt } from './auth.mjs';
 import { appendLogs, clearConsole, logEntriesByInstance, resetTerminalInputDraft, scrollConsole } from './terminal.mjs';
 import { afkMeta, afkStates, loadAfkConfig, renderAfkControls, renderAfkStatus, resetAfkFormState } from './afk.mjs';
-import { loadTelemetry, receiveTelemetry, renderTelemetry, setNearbyPopover, setPlayersPopover, telemetryStates } from './telemetry.mjs';
+import { loadTelemetry, receiveTelemetry, renderTelemetry, setAstroPopover, setNearbyPopover, setPlayersPopover, telemetryStates } from './telemetry.mjs';
 import { getAlertsState, renderAlertChannels, renderAlertInstances } from './alerts.mjs';
 import { closeWaypoints, isWaypointsOpen, loadWaypoints } from './waypoints.mjs';
 import { closePacketTap, isPacketTapOpen, loadPacketTap } from './packet_tap.mjs';
@@ -270,6 +270,7 @@ export function selectInstance(id) {
   if (changed) {
     setPlayersPopover(false);
     setNearbyPopover(false);
+    setAstroPopover(false);
     clearConsole();
     const socket = getSocket();
     const cachedLogs = id != null ? logEntriesByInstance.get(id) : null;
@@ -412,6 +413,41 @@ export async function switchMode(mode) {
   return result;
 }
 
+export function receiveFleetDigest(items) {
+  if (!Array.isArray(items) || !items.length) return;
+  let rosterDirty = false;
+  let activeDirty = false;
+  for (const item of items) {
+    if (!asObject(item) || item.id == null) continue;
+    const id = String(item.id);
+    const before = instances.get(id);
+    if (!before) continue;
+    const prevStatus = statusOf(before)[0];
+    const after = mergeInstance(id, item, before);
+    instances.set(id, after);
+    if (
+      prevStatus !== statusOf(after)[0]
+      || before.state !== after.state
+      || before.name !== after.name
+      || before.player !== after.player
+      || before.mode !== after.mode
+      || before.has_pin !== after.has_pin
+    ) {
+      rosterDirty = true;
+    }
+    const telemetryPatch = {};
+    for (const key of ['health', 'max_health', 'is_dead', 'estimated_tps', 'online_count', 'nearby_player_count', 'astronomy']) {
+      if (Object.hasOwn(item, key)) telemetryPatch[key] = item[key];
+    }
+    if (Object.keys(telemetryPatch).length) {
+      receiveTelemetry(id, telemetryPatch, true);
+    }
+    if (id === appState.activeId) activeDirty = true;
+  }
+  if (rosterDirty) renderRoster();
+  if (activeDirty) renderActive();
+}
+
 export function activateTab(tab) {
   const changed = appState.activeTab !== tab;
   appState.activeTab = tab;
@@ -424,7 +460,10 @@ export function activateTab(tab) {
     button.tabIndex = selected ? 0 : -1;
   }
   if (tab === 'terminal') scrollConsole();
-  if (changed) notifyViews('onTabChanged', tab);
+  if (changed) {
+    sendSubscribeView(tab);
+    notifyViews('onTabChanged', tab);
+  }
 }
 
 export async function setTab(tab) {

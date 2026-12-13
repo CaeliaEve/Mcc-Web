@@ -1,6 +1,8 @@
 import asyncio
+from collections.abc import Iterable
 import ipaddress
 import os
+import random
 import re
 import shutil
 from copy import deepcopy
@@ -989,6 +991,42 @@ class MultiInstanceManager:
             updated_ids.append(inst_id)
 
         return {"added": added_ids, "updated": updated_ids, "removed": removed_ids}
+
+    async def start_many(
+        self,
+        instance_ids: Optional[Iterable[str]] = None,
+        *,
+        jitter_min: float = 0.4,
+        jitter_max: float = 2.2,
+    ) -> Dict[str, bool]:
+        """Start multiple instances with staggered random jitter to avoid auth/TCP bursts."""
+        low = max(0.0, float(jitter_min))
+        high = max(low, float(jitter_max))
+        targets = (
+            list(instance_ids)
+            if instance_ids is not None
+            else list(self.proc_managers.keys())
+        )
+        results: Dict[str, bool] = {}
+        cumulative_delay = 0.0
+        started_any = False
+        for inst_id in targets:
+            pm = self.proc_managers.get(inst_id)
+            if pm is None:
+                results[inst_id] = False
+                continue
+            delay = 0.0
+            if started_any and high > 0.0:
+                cumulative_delay += random.uniform(low, high)
+                delay = cumulative_delay
+            started_any = True
+            if isinstance(pm, GtnhClient):
+                results[inst_id] = bool(await pm.start(start_delay=delay))
+            else:
+                if delay > 0.0:
+                    await asyncio.sleep(delay)
+                results[inst_id] = bool(await pm.start())
+        return results
 
     def close(self) -> None:
         self.shared_store.clear()

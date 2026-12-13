@@ -845,7 +845,7 @@ class TestWebSocketV06Optimizations(AioHTTPTestCase):
             selectInstance('default');
             connectSocket();
             assert.equal(sockets.length, 1);
-            assert.equal(sockets[0].url, 'ws://localhost:8080/ws?instance=default');
+            assert.equal(sockets[0].url, 'ws://localhost:8080/ws?instance=default&lazy=1&tab=terminal');
             sockets[0].readyState = MockWebSocket.OPEN;
             sockets[0].emit('open', {{}});
 
@@ -858,7 +858,7 @@ class TestWebSocketV06Optimizations(AioHTTPTestCase):
             closeSocket();
             connectSocket();
             assert.equal(sockets.length, 2);
-            assert.equal(sockets[1].url, 'ws://localhost:8080/ws?instance=default&since_seq=2');
+            assert.equal(sockets[1].url, 'ws://localhost:8080/ws?instance=default&lazy=1&tab=terminal&since_seq=2');
             sockets[1].readyState = MockWebSocket.OPEN;
             sockets[1].emit('open', {{}});
             assert.equal(field('console-box').childElementCount, 2);

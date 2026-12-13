@@ -20,8 +20,14 @@ from .protocol import (
     HANDSHAKE_C2S_HANDSHAKE,
     LOGIN_MAX_PACKET_SIZE,
     PacketStream,
+    build_fml_client_hello,
+    build_fml_handshake_ack,
+    build_fml_mod_list,
+    build_fml_register_payload,
     build_handshake,
     extract_chat_text,
+    extract_item_registry,
+    parse_fml_handshake,
     parse_login_disconnect,
 )
 
@@ -364,6 +370,84 @@ def abort_stream(stream: Any) -> None:
             writer.close()
 
 
+async def probe_slp_mods(
+    *,
+    host: str,
+    port: int,
+    forge: bool,
+    timeout: float,
+    ping_fn: Callable[..., Awaitable[dict[str, Any]]],
+    client_mods: Mapping[str, str],
+    load_cached: Callable[[], dict[str, str]],
+    save_cached: Callable[[dict[str, str]], None],
+    log_fn: Callable[[str], None],
+) -> tuple[dict[str, str], bool]:
+    """Run an SLP probe before authentication and extract or fallback FML modinfo."""
+    try:
+        slp = await ping_fn(host, port, forge=forge, timeout=timeout)
+    except Exception as error:
+        log_fn(f"Server SLP probe failed ({type(error).__name__}); skipping auth until server responds.")
+        raise ConnectionError(f"SLP probe failed ({type(error).__name__})") from error
+    modinfo = slp.get("modinfo") if isinstance(slp, dict) else None
+    mods = modinfo.get("mods") if isinstance(modinfo, dict) else None
+    if isinstance(mods, dict) and mods:
+        save_cached(mods)
+        return dict(mods), False
+    if client_mods:
+        return dict(client_mods), True
+    return load_cached(), True
+
+
+async def step_fml_handshake(client: Any, data: bytes, state: str) -> str:
+    """Process one FML|HS plugin-channel frame and advance the Forge handshake state."""
+    message = parse_fml_handshake(data)
+    kind = message.get("type", "handshake_reset")
+    if kind == "handshake_reset":
+        client._log("FML handshake reset by proxy, re-negotiating...")
+        client._reset_fml_state()
+        return "HELLO"
+    if kind == "server_hello":
+        if "override_dimension" in message:
+            client._fml_override_dimension = int(message["override_dimension"])
+            if client._fml_override_dimension:
+                client.dimension = client._fml_override_dimension
+        client._log(
+            f"FML handshake started (dim {client.dimension}, sending {len(client._handshake_mods)} mods)..."
+        )
+        channels_to_register = list(client._extra_channels)
+        client._announced_channels.update(channels_to_register)
+        await client.send_custom_payload("REGISTER", build_fml_register_payload(channels_to_register))
+        await client.send_custom_payload("FML|HS", build_fml_client_hello(2))
+        await client.send_custom_payload("FML|HS", build_fml_mod_list(client._handshake_mods))
+        return "WAITINGSERVERDATA"
+    if kind == "mod_list":
+        client.server_mods = message["mods"]
+        client._update_item_format(client.server_mods)
+        if client.server_mods and not client.client_mods and client.server_mods != client._handshake_mods:
+            client._save_cached_mod_list(client.server_mods)
+        client._log(
+            f"FML server mod list received ({len(client.server_mods)} mods), "
+            "receiving item registry (may take 30-90s on large modpacks)..."
+        )
+        await client.send_custom_payload("FML|HS", build_fml_handshake_ack(2))
+        return "WAITINGSERVERCOMPLETE"
+    if kind == "mod_id_data":
+        client.inventory.update_item_registry(extract_item_registry(message["mod_ids"]))
+        client._log(
+            f"FML item registry loaded ({len(client.inventory.item_registry)} items), finalizing join..."
+        )
+        await client.send_custom_payload("FML|HS", build_fml_handshake_ack(3))
+        return "PENDINGCOMPLETE"
+    if kind == "handshake_ack":
+        if message["phase"] == 2:
+            await client.send_custom_payload("FML|HS", build_fml_handshake_ack(4))
+            return "COMPLETE"
+        if message["phase"] == 3:
+            await client.send_custom_payload("FML|HS", build_fml_handshake_ack(5))
+            return "DONE"
+    return state
+
+
 __all__ = [
     "_configure_socket",
     "abort_stream",
@@ -372,6 +456,8 @@ __all__ = [
     "load_fml_mod_cache",
     "mod_cache_path",
     "ping_minecraft_server",
+    "probe_slp_mods",
     "query_fml_mod_list",
     "save_fml_mod_cache",
+    "step_fml_handshake",
 ]

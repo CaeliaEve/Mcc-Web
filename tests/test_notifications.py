@@ -105,7 +105,7 @@ def test_crud_persistence_atomic_replace_and_public_snapshot(tmp_path, monkeypat
     assert channel == {
         "id": channel_id, "name": "主频道", "type": "discord", "enabled": True,
         "lang": "en", "instances": ["one"], "events": DEFAULT_EVENTS,
-        "keywords": ["urgent"], "cooldown_seconds": 30, "has_secret": True,
+        "keywords": ["urgent"], "cooldown_seconds": 30, "moon_lead_minutes": 10, "has_secret": True,
         "masked_target": "https://discord.com/api/webhooks/123456789/***", "masked_secret": "***",
     }
     assert NotificationManager(path).list_channels() == [channel]
@@ -505,6 +505,11 @@ def test_all_event_types_use_localized_webhook_payloads(delivery, monkeypatch, l
                 ("player_died", {"health": 0.0, "auto_respawn": True, "reason": "Slain"}),
                 ("low_tps", {"tps": 11.2, "threshold": 15.0}),
                 ("nearby_player", {"player": "Alex", "dim": 0, "x": 120, "y": 64, "z": -80, "distance": 14.5}),
+                ("moon_phase", {
+                    "day": 9, "clock": "16:00", "moon_phase_key": "full_moon", "moon_phase_emoji": "🌕",
+                    "daylight_frozen": False, "is_full_moon_night": False,
+                    "full_moon_epoch": 1, "full_moon_eta_sec": 300,
+                }),
             ):
                 manager.handle_instance_event("one", "Survival", event, data)
             await asyncio.wait_for(manager._queue.join(), timeout=1)
@@ -517,7 +522,7 @@ def test_all_event_types_use_localized_webhook_payloads(delivery, monkeypatch, l
     assert [p["event"] for p in payloads] == [*VALID_EVENT_TYPES, "test"]
     assert [p["severity"] for p in payloads] == [
         "success", "warning", "error", "warning", "success", "error", "info", "warning", "info",
-        "warning", "error", "warning", "warning", "info",
+        "warning", "error", "warning", "warning", "info", "info",
     ]
     assert [p["fields"] for p in payloads] == [
         {}, {"reason": "Server restart"}, {"reason": "No route", "attempts": 4},
@@ -528,6 +533,10 @@ def test_all_event_types_use_localized_webhook_payloads(delivery, monkeypatch, l
         {"health": 0.0, "auto_respawn": True, "reason": "Slain"},
         {"tps": 11.2, "threshold": 15.0},
         {"player": "Alex", "dim": 0, "x": 120, "y": 64, "z": -80, "distance": 14.5},
+        {
+            "day": 9, "clock": "16:00", "moon_phase": "🌕 full_moon", "eta": "5m",
+            "full_moon_eta_sec": 300, "full_moon_epoch": 1, "is_full_moon_night": False,
+        },
         {},
     ]
     for payload in payloads:

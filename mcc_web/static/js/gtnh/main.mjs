@@ -268,6 +268,15 @@ export function initGtnhViews(app = typeof window !== 'undefined' ? window.GtnhA
     if (type === 'quests' && data.synced && !editor.action && !editor.catalogRequest && editor.catalog?.synced === false) {
       refreshPresetPreview();
     }
+    if (type === 'inventory_summary') {
+      if (inventory && usable(inventory)) {
+        Object.assign(inventory.live, data);
+        syncBadges(inventory);
+        publishBadges();
+        if (gtnhState.tab !== 'inventory') inventory.dirty = true;
+      }
+      return;
+    }
     if (type === 'container') {
       if (inventory && usable(inventory)) {
         inventory.container = data;

@@ -162,6 +162,17 @@
             </div>
             <span id="telemetry-xp-badge" class="mc-badge is-muted" title="XP Level" data-i18n-title="telemetry.xp">Lv —</span>
             <span id="telemetry-tps-badge" class="mc-badge is-muted" title="Estimated TPS" data-i18n-title="telemetry.tps">TPS —</span>
+            <div class="mc-players-popover-wrap mc-astro-popover-wrap">
+              <button id="telemetry-astro-badge" class="mc-btn mc-btn-sm mc-astro-badge hidden" type="button" aria-expanded="false" aria-controls="telemetry-astro-popover" title="GTNH Observatory" data-i18n-title="telemetry.astro_title" hidden>—</button>
+              <div id="telemetry-astro-popover" class="mc-players-popover mc-astro-popover hidden" role="dialog" aria-labelledby="telemetry-astro-title" hidden>
+                <header class="mc-players-popover-header">
+                  <strong id="telemetry-astro-title" data-i18n="telemetry.astro_title">GTNH Observatory</strong>
+                  <button id="btn-close-astro-popover" class="mc-btn mc-btn-sm mc-btn-icon" type="button" aria-label="Close" data-i18n-aria="common.close">×</button>
+                </header>
+                <dl id="telemetry-astro-details" class="mc-astro-grid"></dl>
+                <p id="telemetry-astro-empty" class="mc-form-note hidden" data-i18n="telemetry.astro_empty" hidden>Waiting for 0x03 world time sync…</p>
+              </div>
+            </div>
           </div>
           <div class="mc-telemetry-actions">
             <div class="mc-players-popover-wrap mc-nearby-popover-wrap">
@@ -856,6 +867,15 @@
                   <input id="alert-ev-nearby-player" class="mc-checkbox" type="checkbox" value="nearby_player">
                   <span data-i18n="alerts.event.nearby_player">Nearby Player Radar</span>
                 </label>
+                <label class="mc-field mc-alert-option">
+                  <input id="alert-ev-moon-phase" class="mc-checkbox" type="checkbox" value="moon_phase">
+                  <span data-i18n="alerts.event.moon_phase">Full Moon Pre-Alert</span>
+                </label>
+              </div>
+              <div id="alert-ch-moon-lead-wrap" class="mc-field hidden" hidden>
+                <label for="alert-ch-moon-lead" data-i18n="alerts.moon_lead">Full Moon Lead Time (minutes)</label>
+                <input id="alert-ch-moon-lead" class="mc-input" type="number" min="1" max="60" step="1" value="10">
+                <p class="mc-form-note" data-i18n="alerts.moon_lead_hint">Notify 1–60 minutes before a Full Moon night (deduplicated per 8-day lunar cycle).</p>
               </div>
               <div id="alert-ch-keywords-wrap" class="mc-field hidden" hidden>
                 <label for="alert-ch-keywords" data-i18n="alerts.keywords">Chat keywords</label>
