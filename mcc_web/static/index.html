@@ -2,8 +2,11 @@
 <html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#11131a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="mobile-web-app-capable" content="yes">
   <title>MCC-web · AFK / GTNH Pixel Console</title>
   <link rel="icon" type="image/svg+xml" href="/static/logo.svg">
   <link rel="manifest" href="/static/manifest.json">
@@ -44,6 +47,9 @@
 
     <div class="mc-workspace">
       <aside id="desktop-sidebar" class="mc-sidebar" aria-label="Instances" data-i18n-aria="sidebar.instances">
+        <div class="mc-tablet-rail-bar">
+          <button id="btn-tablet-rail-toggle" class="mc-btn mc-btn-sm mc-tablet-rail-toggle" type="button" aria-expanded="false" aria-label="Expand sidebar" data-i18n-aria="nav.rail_expand" title="Expand sidebar" data-i18n-title="nav.rail_expand">»</button>
+        </div>
         <section class="mc-panel" aria-labelledby="roster-title">
           <header class="mc-panel-header">
             <h2 id="roster-title" class="mc-panel-title" data-i18n="sidebar.instances">Instances</h2>
@@ -359,11 +365,43 @@
         </section>
 
         <section id="view-inventory" class="mc-view hidden" role="tabpanel" aria-label="Inventory" data-i18n-aria="tab.inventory"></section>
+        <div id="mobile-quests-switch" class="mc-mobile-quests-switch hidden" role="group" aria-label="Quest view mode" hidden>
+          <button id="btn-mobile-quests-1d" class="mc-btn mc-btn-sm is-active" type="button" data-i18n="nav.quests_1d">List (1D)</button>
+          <button id="btn-mobile-quests-2d" class="mc-btn mc-btn-sm" type="button" data-i18n="nav.quests_2d">Graph (2D)</button>
+        </div>
         <section id="view-quests" class="mc-view hidden" role="tabpanel" aria-label="Quests" data-i18n-aria="tab.quests"></section>
         <section id="view-quests-2d" class="mc-view hidden" role="tabpanel" aria-label="Quests 2D" data-i18n-aria="tab.quests_2d"></section>
         <section id="view-vending" class="mc-view hidden" role="tabpanel" aria-label="Vending" data-i18n-aria="tab.vending"></section>
       </main>
     </div>
+
+    <nav id="mobile-bottom-nav" class="mc-bottom-nav" aria-label="Mobile navigation" data-i18n-aria="nav.mobile_aria">
+      <button id="mnav-slot-0" class="mc-bottom-nav-btn is-active" type="button" data-mnav-slot="0">
+        <span class="mc-mnav-icon" aria-hidden="true">&gt;_</span>
+        <span class="mc-mnav-label" data-i18n="nav.m_terminal">Terminal</span>
+        <span class="mc-tab-badge mc-mnav-badge hidden" hidden>0</span>
+      </button>
+      <button id="mnav-slot-1" class="mc-bottom-nav-btn" type="button" data-mnav-slot="1">
+        <span class="mc-mnav-icon" aria-hidden="true">▦</span>
+        <span class="mc-mnav-label" data-i18n="nav.m_inventory">Bag</span>
+        <span class="mc-tab-badge mc-mnav-badge hidden" hidden>0</span>
+      </button>
+      <button id="mnav-slot-2" class="mc-bottom-nav-btn" type="button" data-mnav-slot="2">
+        <span class="mc-mnav-icon" aria-hidden="true">◆</span>
+        <span class="mc-mnav-label" data-i18n="nav.m_quests">Quests</span>
+        <span class="mc-tab-badge mc-mnav-badge hidden" hidden>0</span>
+      </button>
+      <button id="mnav-slot-3" class="mc-bottom-nav-btn" type="button" data-mnav-slot="3">
+        <span class="mc-mnav-icon" aria-hidden="true">◎</span>
+        <span class="mc-mnav-label" data-i18n="nav.m_vending">Shop</span>
+        <span class="mc-tab-badge mc-mnav-badge hidden" hidden>0</span>
+      </button>
+      <button id="mnav-slot-4" class="mc-bottom-nav-btn" type="button" data-mnav-slot="4">
+        <span class="mc-mnav-icon" aria-hidden="true">≡</span>
+        <span class="mc-mnav-label" data-i18n="nav.m_more">More</span>
+        <span class="mc-tab-badge mc-mnav-badge hidden" hidden>0</span>
+      </button>
+    </nav>
   </div>
 
   <div id="drawer-backdrop" class="mc-drawer-backdrop hidden" aria-hidden="true"></div>
@@ -1270,6 +1308,17 @@
         </table>
       </div>
       <p id="ptap-empty" class="mc-alert-empty hidden" data-i18n="ptap.empty" hidden>No packets matched the current filter.</p>
+    </section>
+  </div>
+
+  <div id="touch-action-sheet" class="mc-modal-backdrop mc-touch-sheet-backdrop hidden" hidden>
+    <section class="mc-modal mc-touch-sheet" role="dialog" aria-modal="true" aria-labelledby="touch-action-title">
+      <div class="mc-sheet-handle" aria-hidden="true"></div>
+      <header class="mc-panel-header">
+        <h2 id="touch-action-title" class="mc-panel-title" data-i18n="touch.sheet_title">Slot Actions</h2>
+        <button id="btn-close-touch-action" class="mc-btn mc-btn-sm" type="button" data-i18n="common.close">Close</button>
+      </header>
+      <div id="touch-action-list" class="mc-touch-action-list"></div>
     </section>
   </div>
 

@@ -12,9 +12,10 @@ import {
   fitCanvas, questEntries, setupQuestCanvas, stopCanvasPan, zoomCanvas,
 } from './canvas2d.mjs';
 import {
-  changeQuestChapter2D, chooseQuestReward, claim, questDropMessage,
-  questRepeatBadge, quests2dShell, questsShell, renderQuestRepeatClock,
-  renderQuests, renderQuests2D, selectQuest2D,
+  changeQuestChapter2D, chooseQuestReward, claim, cycleQuestSheetSnap,
+  jumpNextClaimable2D, questDropMessage, questRepeatBadge, quests2dShell,
+  questsShell, renderQuestRepeatClock, renderQuests, renderQuests2D,
+  selectQuest2D, setQuestSheetSnap,
 } from './quests.mjs';
 import {
   closePresetEditor, handleEscape, loadPresetList, openPresetEditor,
@@ -85,20 +86,62 @@ export function initGtnhViews(app = typeof window !== 'undefined' ? window.GtnhA
   const quests2d = gtnhState.quests2d = mount('quests-2d', quests2dShell, {
     ...questActions,
     chapter: changeQuestChapter2D,
-    'select-quest': selectQuest2D,
+    'select-quest': (view, id) => selectQuest2D(view, id, false, true),
     'jump-quest': (view, { id, chapter }) => changeQuestChapter2D(view, chapter, id),
     'zoom-out': (view) => zoomCanvas(view, view.canvas.scale / 1.25),
     'zoom-reset': (view) => zoomCanvas(view, 1),
     'zoom-in': (view) => zoomCanvas(view, view.canvas.scale * 1.25),
     fit: fitCanvas,
+    'next-claimable': jumpNextClaimable2D,
+    'cycle-sheet': cycleQuestSheetSnap,
+    'toggle-inspector': (view) => {
+      const shell = view.parts['inspector-shell'];
+      if (!shell) return;
+      if (typeof window !== 'undefined' && window.innerWidth < 768) {
+        cycleQuestSheetSnap(view);
+      } else {
+        shell.classList.toggle('is-tablet-open');
+      }
+    },
   }, { apiKey: 'quests' });
-  if (quests2d) setupQuestCanvas(quests2d);
+  if (quests2d) {
+    setupQuestCanvas(quests2d);
+    const handle = quests2d.parts['sheet-handle'];
+    if (handle) {
+      let sheetDrag = null;
+      handle.addEventListener('pointerdown', (event) => {
+        if (window.innerWidth >= 768 || event.button !== 0) return;
+        sheetDrag = { id: event.pointerId, y0: event.clientY, moved: false };
+      });
+      handle.addEventListener('pointermove', (event) => {
+        if (!sheetDrag || event.pointerId !== sheetDrag.id) return;
+        if (Math.abs(event.clientY - sheetDrag.y0) > 10) sheetDrag.moved = true;
+      });
+      const finishSheet = (event) => {
+        if (!sheetDrag || event.pointerId !== sheetDrag.id) return;
+        const dy = event.clientY - sheetDrag.y0;
+        const { moved } = sheetDrag;
+        sheetDrag = null;
+        if (!moved) return;
+        if (dy < -36) setQuestSheetSnap(quests2d, quests2d.sheetSnap === 'collapsed' ? 'half' : 'full');
+        else if (dy > 36) setQuestSheetSnap(quests2d, quests2d.sheetSnap === 'full' ? 'half' : 'collapsed');
+      };
+      handle.addEventListener('pointerup', finishSheet);
+      handle.addEventListener('pointercancel', finishSheet);
+    }
+  }
   for (const view of questViews()) setupQuestPresetBar(view);
   setInterval(() => {
+    if (typeof document !== 'undefined' && document.hidden) return;
     if (gtnhState.tab === 'quests' || gtnhState.tab === 'quests-2d') {
       renderQuestRepeatClock(views[gtnhState.tab]);
     }
   }, 1000);
+  app.onVisibilityChange?.((vis) => {
+    if (vis && (gtnhState.tab === 'quests' || gtnhState.tab === 'quests-2d')) {
+      renderQuestRepeatClock(views[gtnhState.tab]);
+    }
+  });
   const editor = setupPresetEditor();
 
   const vending = gtnhState.vending = mount('vending', vendingShell, {

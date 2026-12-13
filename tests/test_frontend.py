@@ -1416,3 +1416,121 @@ class TestFrontend(AioHTTPTestCase):
             "telemetry.moon.new_moon", "alerts.event.moon_phase", "alerts.moon_lead",
         ):
             self.assertIn(f"'{key}'", i18n)
+
+    async def test_v07_phase3_mobile_touch_contracts(self):
+        html = await self._get_text("/")
+        app = await self._get_app_bundle()
+        views = await self._get_views_bundle()
+        css = await self._get_css_bundle()
+        i18n = await self._get_text(I18N_JS)
+        index = IndexMarkup(html)
+
+        self.assertIn("viewport-fit=cover", html)
+        self.assertIn('name="apple-mobile-web-app-capable"', html)
+        self.assertIn('name="mobile-web-app-capable"', html)
+
+        for element_id in (
+            "btn-tablet-rail-toggle",
+            "mobile-quests-switch",
+            "btn-mobile-quests-1d",
+            "btn-mobile-quests-2d",
+            "mobile-bottom-nav",
+            "mnav-slot-0",
+            "mnav-slot-1",
+            "mnav-slot-2",
+            "mnav-slot-3",
+            "mnav-slot-4",
+            "touch-action-sheet",
+            "touch-action-title",
+            "touch-action-list",
+            "btn-close-touch-action",
+        ):
+            with self.subTest(element_id=element_id):
+                self.assertIn(element_id, index.elements)
+
+        for css_token in (
+            "min-width: 1180.02px",
+            "(min-width: 768px) and (max-width: 1180px)",
+            "(min-width: 640px) and (max-width: 767.98px)",
+            "max-width: 639.98px",
+            "env(safe-area-inset-bottom)",
+            "env(safe-area-inset-top)",
+            "touch-action: manipulation",
+            "touch-action: none",
+            ".mc-bottom-nav",
+            ".mc-slot.is-touch-source",
+            ".mc-q2d-fab",
+            '.mc-q2d-inspector[data-snap="half"]',
+            ".mc-touch-sheet",
+            "scroll-snap-type: x mandatory",
+            "html.is-keyboard-open",
+        ):
+            with self.subTest(css_token=css_token):
+                self.assertIn(css_token, css)
+
+        for js_token in ("visualViewport", "getMobileSlots", "openTouchActionSheet", "visibilitychange"):
+            self.assertIn(js_token, app)
+        for view_token in ("computePinchStep", "is-touch-source", "setQuestSheetSnap", "document.hidden"):
+            self.assertIn(view_token, views)
+        for key in (
+            "nav.m_terminal", "nav.m_inventory", "nav.m_quests", "nav.m_vending",
+            "nav.m_more", "touch.sheet_title", "touch.drop_one", "q2d.fab_fit",
+            "q2d.fab_next", "q2d.sheet_toggle",
+        ):
+            self.assertIn(f"'{key}'", i18n)
+
+    def test_v07_phase3_mobile_runtime_helpers(self):
+        mobile_uri = (STATIC_DIR / "js" / "app" / "mobile.mjs").resolve().as_uri()
+        canvas_uri = (STATIC_DIR / "js" / "gtnh" / "canvas2d.mjs").resolve().as_uri()
+        quests_uri = (STATIC_DIR / "js" / "gtnh" / "quests.mjs").resolve().as_uri()
+        script = f"""
+import assert from 'node:assert/strict';
+import {{ getMobileSlots, computeKeyboardInset }} from {json.dumps(mobile_uri)};
+import {{ computePinchStep }} from {json.dumps(canvas_uri)};
+import {{ setQuestSheetSnap, cycleQuestSheetSnap }} from {json.dumps(quests_uri)};
+
+const gtnhSlots = getMobileSlots('gtnh_interactive');
+assert.equal(gtnhSlots.length, 5);
+assert.deepEqual(gtnhSlots.map((s) => s.key), ['terminal', 'inventory', 'quests', 'vending', 'more']);
+
+const afkSlots = getMobileSlots('afk');
+assert.equal(afkSlots.length, 5);
+assert.deepEqual(afkSlots.map((s) => s.key), ['terminal', 'afk', 'waypoints', 'alerts', 'more']);
+
+assert.equal(computeKeyboardInset(844, 520, 0), 324);
+assert.equal(computeKeyboardInset(844, 844, 0), 0);
+assert.equal(computeKeyboardInset(844, 520, 24), 300);
+
+// Pinch 2x around midpoint (200, 150) inside stage offset (20, 10)
+const p = computePinchStep(
+  {{ x: 150, y: 150 }}, {{ x: 250, y: 150 }},
+  {{ x: 100, y: 150 }}, {{ x: 300, y: 150 }},
+  {{ left: 20, top: 10 }}, 1.0, 0.35, 2.5
+);
+assert.equal(p.nextScale, 2.0);
+assert.equal(p.anchorX, 180);
+assert.equal(p.anchorY, 140);
+assert.equal(p.dx, 0);
+assert.equal(p.dy, 0);
+
+// 3-snap quest bottom sheet state transitions
+const view = {{ parts: {{ 'inspector-shell': {{ dataset: {{}} }} }}, sheetSnap: 'collapsed' }};
+cycleQuestSheetSnap(view);
+assert.equal(view.sheetSnap, 'half');
+assert.equal(view.parts['inspector-shell'].dataset.snap, 'half');
+cycleQuestSheetSnap(view);
+assert.equal(view.sheetSnap, 'full');
+cycleQuestSheetSnap(view);
+assert.equal(view.sheetSnap, 'collapsed');
+setQuestSheetSnap(view, 'invalid');
+assert.equal(view.sheetSnap, 'collapsed');
+console.log('OK');
+"""
+        proc = subprocess.run(
+            ["node", "--input-type=module", "-e", script],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
+        self.assertEqual(proc.stdout.strip(), "OK")

@@ -32,7 +32,7 @@ import {
   telemetryStates, triggerRespawn,
 } from './telemetry.mjs';
 import {
-  bindAlertsControls, closeAlertForm, closeAlerts, getAlertsState,
+  bindAlertsControls, closeAlertForm, closeAlerts, getAlertsState, openAlerts,
   renderAlertChannels, renderAlertHistory, renderAlertsNetwork,
   renderAlertsStatus, updateAlertFormFields,
 } from './alerts.mjs';
@@ -41,9 +41,14 @@ import {
   renderAuditLog, renderOpsAuditInstanceOptions, renderOpsStatus,
 } from './ops.mjs';
 import {
-  bindWaypointsControls, closeWaypoints, configureWaypointsHooks,
+  bindWaypointsControls, closeWaypoints, configureWaypointsHooks, openWaypoints,
   renderWaypoints,
 } from './waypoints.mjs';
+import {
+  closeTouchActionSheet, configureMobileHooks, initMobileShell, isCoarsePointer,
+  isPageVisible, isTouchActionSheetOpen, onVisibilityChange, openTouchActionSheet,
+  renderMobileNav, setTabletRailExpanded,
+} from './mobile.mjs';
 import {
   bindPacketTapControls, closePacketTap, configurePacketTapHooks,
   renderPacketTap,
@@ -64,6 +69,8 @@ function resetUiOnLogout() {
   closeOps();
   closeWaypoints();
   closePacketTap();
+  closeTouchActionSheet(false);
+  setTabletRailExpanded(false);
   setPlayersPopover(false);
   setNearbyPopover(false);
   setAstroPopover(false);
@@ -86,6 +93,7 @@ function resetUiOnLogout() {
   renderAfkStatus();
   renderTelemetry();
   renderAuthPrompt();
+  renderMobileNav();
 }
 
 export function refreshLocalizedUi() {
@@ -97,6 +105,7 @@ export function refreshLocalizedUi() {
   renderAfkStatus();
   renderTelemetry();
   renderAuthPrompt();
+  renderMobileNav();
   if (isVisible('add-instance-modal')) updateAddFields();
   if (isVisible('edit-instance-modal')) {
     const target = instances.get(getEditingInstanceId());
@@ -292,6 +301,7 @@ function bindControls() {
       const alerts = getAlertsState();
       if (isPinDialogOpen()) finishPin(null);
       else if (isConfirmOpen()) finishConfirm(false);
+      else if (isTouchActionSheetOpen()) closeTouchActionSheet();
       else if (isVisible('password-modal')) cancelPassword();
       else if (appState.views?.handleEscape?.()) { event.preventDefault(); return; }
       else if (isVisible('alerts-modal')) {
@@ -339,6 +349,12 @@ export function initApp() {
   configureWaypointsHooks({
     getKnownSeed: (id) => telemetryStates.get(id)?.known_seed ?? instances.get(id)?.known_seed ?? null,
   });
+  configureMobileHooks({
+    setTab,
+    openWaypoints,
+    openAlerts,
+    scrollConsole,
+  });
   configureWsHandlers({
     loadInstances,
     selectInstance,
@@ -362,7 +378,9 @@ export function initApp() {
     getActiveTab: () => appState.activeTab,
     getAfkConfig,
     setTab, switchMode, showToast, confirmDialog, showTooltip, moveTooltip, hideTooltip,
-    updateTabBadges, registerViews,
+    updateTabBadges: (badges) => { updateTabBadges(badges); renderMobileNav(); },
+    registerViews,
+    openTouchActionSheet, closeTouchActionSheet, isCoarsePointer, isPageVisible, onVisibilityChange,
     t, getLang, itemName, currencyLabel, categoryLabel, applyDom,
   };
 
@@ -383,13 +401,17 @@ export function initApp() {
   renderActive();
   renderTelemetry();
   bindControls();
+  initMobileShell();
   window.__MCC_INIT_GTNH__?.(window.GtnhApp);
   if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
     const assetV = getAssetVersion();
     const swUrl = assetV ? `/static/sw.js?v=${encodeURIComponent(assetV)}` : '/static/sw.js';
     navigator.serviceWorker.register(swUrl).catch(() => {});
   }
-  window.setInterval(tickUptime, 1000);
+  window.setInterval(() => {
+    if (isPageVisible()) tickUptime();
+  }, 1000);
+  onVisibilityChange((vis) => { if (vis) tickUptime(); });
   checkSession().then((valid) => valid && loadInstances()).catch(reportError);
 }
 

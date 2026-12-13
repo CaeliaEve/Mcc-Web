@@ -21,7 +21,7 @@ export function questVisual(quest) {
 
 export function drawCamera(view) {
   const { scale, tx, ty } = view.canvas;
-  view.parts.viewport.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
+  view.parts.viewport.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${scale})`;
   view.parts.zoom.textContent = `${Math.round(scale * 100)}%`;
   view.canvas.onDraw?.();
 }
@@ -81,34 +81,161 @@ export function centerCanvasNode(view, record, smooth = false) {
 }
 
 export function stopCanvasCenter(view) {
-  if (view.canvas.centerFrame == null) return;
-  cancelAnimationFrame(view.canvas.centerFrame);
-  view.canvas.centerFrame = null;
+  if (view.canvas.centerFrame != null) {
+    cancelAnimationFrame(view.canvas.centerFrame);
+    view.canvas.centerFrame = null;
+  }
+  stopCanvasMomentum(view);
+}
+
+export function stopCanvasMomentum(view) {
+  if (view.canvas?.momentumFrame == null) return;
+  cancelAnimationFrame(view.canvas.momentumFrame);
+  view.canvas.momentumFrame = null;
+}
+
+export function computePinchStep(p1Prev, p2Prev, p1Curr, p2Curr, stageRect, scale, minZoom = MIN_ZOOM, maxZoom = MAX_ZOOM) {
+  const prevDist = Math.hypot(p2Prev.x - p1Prev.x, p2Prev.y - p1Prev.y);
+  const currDist = Math.hypot(p2Curr.x - p1Curr.x, p2Curr.y - p1Curr.y);
+  const prevMidX = (p1Prev.x + p2Prev.x) / 2;
+  const prevMidY = (p1Prev.y + p2Prev.y) / 2;
+  const currMidX = (p1Curr.x + p2Curr.x) / 2;
+  const currMidY = (p1Curr.y + p2Curr.y) / 2;
+  const factor = prevDist > 4 ? currDist / prevDist : 1;
+  const nextScale = Math.min(maxZoom, Math.max(minZoom, scale * factor));
+  return {
+    nextScale,
+    anchorX: currMidX - (stageRect?.left || 0),
+    anchorY: currMidY - (stageRect?.top || 0),
+    dx: currMidX - prevMidX,
+    dy: currMidY - prevMidY,
+  };
+}
+
+function startCanvasMomentum(view, vx, vy) {
+  stopCanvasMomentum(view);
+  if (typeof document !== 'undefined' && document.hidden) return;
+  if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+  if (Math.hypot(vx, vy) < 0.35) return;
+  const { canvas } = view;
+  let velX = Math.max(-48, Math.min(48, vx));
+  let velY = Math.max(-48, Math.min(48, vy));
+  let last = performance.now();
+  const step = (now) => {
+    if (typeof document !== 'undefined' && document.hidden) {
+      canvas.momentumFrame = null;
+      return;
+    }
+    const dt = Math.min(40, Math.max(4, now - last));
+    last = now;
+    const frames = dt / 16.667;
+    canvas.tx += velX * frames;
+    canvas.ty += velY * frames;
+    const decay = 0.92 ** frames;
+    velX *= decay;
+    velY *= decay;
+    drawCamera(view);
+    if (Math.hypot(velX, velY) >= 0.22) {
+      canvas.momentumFrame = requestAnimationFrame(step);
+    } else {
+      canvas.momentumFrame = null;
+    }
+  };
+  canvas.momentumFrame = requestAnimationFrame(step);
 }
 
 export function setupQuestCanvas(view, { isActive = () => gtnhState.tab === view.key && usable(view), onNavigate, onDraw, onResize } = {}) {
   const stage = view.parts.stage;
-  const canvas = view.canvas = { nodes: new Map(), scale: 1, tx: 0, ty: 0, autoFit: true, drag: null, onDraw };
+  const pointers = new Map();
+  const canvas = view.canvas = {
+    nodes: new Map(), scale: 1, tx: 0, ty: 0, autoFit: true,
+    drag: null, pointers, momentumFrame: null, onDraw,
+  };
+
   stage.addEventListener('pointerdown', (event) => {
-    if (!canvas.bounds || canvas.drag || event.button !== 0 || event.target.closest('.mc-q2d-node:not(.is-landmark)')) return;
+    if (!canvas.bounds || (event.pointerType === 'mouse' && event.button !== 0)) return;
+    if (pointers.size === 0 && event.target.closest('.mc-q2d-node:not(.is-landmark), .mc-q2d-fab')) return;
     onNavigate?.(event);
     stopCanvasCenter(view);
-    canvas.drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
-    stage.setPointerCapture(event.pointerId);
+    const point = { x: event.clientX, y: event.clientY, t: performance.now() };
+    pointers.set(event.pointerId, point);
+    if (pointers.size === 1) {
+      canvas.drag = { id: event.pointerId, x: point.x, y: point.y, vx: 0, vy: 0, t: point.t, moved: false };
+    } else {
+      canvas.drag = null;
+    }
+    try { stage.setPointerCapture(event.pointerId); } catch (_) { /* synthetic pointer */ }
     stage.classList.add('is-panning');
     hideTooltip();
   });
+
   stage.addEventListener('pointermove', (event) => {
+    const prev = pointers.get(event.pointerId);
+    if (!prev) return;
+    const now = performance.now();
+    const curr = { x: event.clientX, y: event.clientY, t: now };
+    if (pointers.size >= 2) {
+      const ids = [...pointers.keys()];
+      const otherId = ids[0] === event.pointerId ? ids[1] : ids[0];
+      const other = pointers.get(otherId);
+      if (other) {
+        const rect = stage.getBoundingClientRect();
+        const step = computePinchStep(prev, other, curr, other, {
+          left: rect.left + stage.clientLeft,
+          top: rect.top + stage.clientTop,
+        }, canvas.scale);
+        canvas.tx += step.dx;
+        canvas.ty += step.dy;
+        canvas.autoFit = false;
+        pointers.set(event.pointerId, curr);
+        if (Math.abs(step.nextScale - canvas.scale) > 1e-4) {
+          zoomCanvas(view, step.nextScale, step.anchorX, step.anchorY);
+        } else {
+          drawCamera(view);
+        }
+      }
+      return;
+    }
+    pointers.set(event.pointerId, curr);
     const drag = canvas.drag;
     if (drag?.id !== event.pointerId) return;
-    canvas.tx += event.clientX - drag.x;
-    canvas.ty += event.clientY - drag.y;
+    const dx = curr.x - drag.x;
+    const dy = curr.y - drag.y;
+    const dt = Math.max(4, now - drag.t);
+    drag.vx = drag.vx * 0.45 + (dx / dt) * 16.667 * 0.55;
+    drag.vy = drag.vy * 0.45 + (dy / dt) * 16.667 * 0.55;
+    drag.x = curr.x;
+    drag.y = curr.y;
+    drag.t = now;
+    if (Math.hypot(dx, dy) > 1) drag.moved = true;
+    canvas.tx += dx;
+    canvas.ty += dy;
     canvas.autoFit = false;
-    drag.x = event.clientX;
-    drag.y = event.clientY;
     drawCamera(view);
   });
-  stage.addEventListener('lostpointercapture', () => stopCanvasPan(view));
+
+  const releasePointer = (event) => {
+    if (!pointers.has(event.pointerId)) return;
+    const drag = canvas.drag;
+    pointers.delete(event.pointerId);
+    if (stage.hasPointerCapture?.(event.pointerId)) {
+      try { stage.releasePointerCapture(event.pointerId); } catch (_) { /* ignore */ }
+    }
+    if (pointers.size === 1) {
+      const [[remainingId, pt]] = pointers.entries();
+      canvas.drag = { id: remainingId, x: pt.x, y: pt.y, vx: 0, vy: 0, t: performance.now(), moved: false };
+      return;
+    }
+    canvas.drag = null;
+    stage.classList.remove('is-panning');
+    if (drag?.id === event.pointerId && drag.moved && performance.now() - drag.t < 90) {
+      startCanvasMomentum(view, drag.vx, drag.vy);
+    }
+  };
+  stage.addEventListener('pointerup', releasePointer);
+  stage.addEventListener('pointercancel', releasePointer);
+  stage.addEventListener('lostpointercapture', releasePointer);
+
   stage.addEventListener('wheel', (event) => {
     if (!canvas.bounds) return;
     event.preventDefault();
@@ -136,13 +263,24 @@ export function setupQuestCanvas(view, { isActive = () => gtnhState.tab === view
     else onDraw?.();
     onResize?.();
   }).observe(stage);
+  gtnhState.app?.onVisibilityChange?.((vis) => {
+    if (!vis) stopCanvasCenter(view);
+  });
 }
 
 export function stopCanvasPan(view) {
   const { stage } = view.parts;
-  const drag = view.canvas.drag;
-  view.canvas.drag = null;
-  if (drag && stage.hasPointerCapture(drag.id)) stage.releasePointerCapture(drag.id);
+  const { canvas } = view;
+  if (!canvas) return;
+  stopCanvasMomentum(view);
+  const ids = canvas.pointers ? [...canvas.pointers.keys()] : (canvas.drag ? [canvas.drag.id] : []);
+  canvas.pointers?.clear();
+  canvas.drag = null;
+  for (const id of ids) {
+    if (stage.hasPointerCapture?.(id)) {
+      try { stage.releasePointerCapture(id); } catch (_) { /* ignore */ }
+    }
+  }
   stage.classList.remove('is-panning');
 }
 

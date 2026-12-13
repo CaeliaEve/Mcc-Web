@@ -24,6 +24,14 @@ body {
   font: 14px / 1.45 var(--font-pixel);
 }
 
+:root {
+  --vv-bottom: 0px;
+}
+
+:where(button, a, input, select, textarea, .mc-slot, .mc-hotbar-slot, .mc-tab, .mc-chapter-btn, .mc-choice-btn) {
+  touch-action: manipulation;
+}
+
 :where(button, input, select, textarea) {
   font: inherit;
 }

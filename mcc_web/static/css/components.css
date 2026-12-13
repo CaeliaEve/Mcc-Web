@@ -1175,3 +1175,40 @@ html[data-theme="classic"] .mc-ptap-chan-chip.is-active {
   color: #ffdf68;
   font-weight: 700;
 }
+
+/* Mobile bottom-sheet grabber & touch action sheet. */
+.mc-sheet-handle {
+  display: block;
+  width: 44px;
+  height: 4px;
+  margin: 0 auto 8px;
+  border: 1px solid var(--mc-edge);
+  background: var(--mc-light);
+  box-shadow: inset 0 -1px 0 var(--mc-shadow);
+}
+
+.mc-touch-sheet-backdrop {
+  z-index: 95;
+  align-items: end;
+  padding: 0;
+}
+
+.mc-touch-sheet {
+  width: min(100%, 480px);
+  max-height: 76dvh;
+  padding: 10px 12px max(14px, env(safe-area-inset-bottom));
+  border-bottom: 0;
+}
+
+.mc-touch-action-list {
+  display: grid;
+  gap: 8px;
+}
+
+.mc-touch-action-btn {
+  width: 100%;
+  min-height: 44px;
+  justify-content: flex-start;
+  padding: 8px 12px;
+  font-size: 14px;
+}

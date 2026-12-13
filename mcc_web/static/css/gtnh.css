@@ -77,6 +77,19 @@
   z-index: 1;
 }
 
+.mc-slot.is-touch-source {
+  z-index: 2;
+  --slot-frame: var(--mc-gold);
+  outline: 2px solid var(--mc-emerald);
+  outline-offset: -2px;
+  box-shadow: inset 0 0 0 2px var(--mc-gold), 0 0 0 2px #000000;
+  animation: mc-touch-pulse 1.2s steps(2, end) infinite;
+}
+
+@keyframes mc-touch-pulse {
+  50% { outline-color: var(--mc-gold); }
+}
+
 .mc-item-icon {
   display: block;
   width: 32px;
@@ -600,6 +613,42 @@ html[data-theme="classic"] .mc-q2d-stage {
   max-height: var(--q2d-height);
   overflow: auto;
   overflow-wrap: anywhere;
+}
+
+.mc-q2d-inspector-body {
+  display: grid;
+  align-content: start;
+  gap: 9px;
+  min-width: 0;
+}
+
+.mc-q2d-sheet-bar,
+.mc-q2d-inspector-toggle {
+  display: none;
+}
+
+.mc-q2d-fabs {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mc-q2d-fab {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  font-size: 16px;
+  font-weight: 700;
+  box-shadow:
+    inset 2px 2px 0 var(--mc-button-light),
+    inset -2px -2px 0 var(--mc-button-shadow),
+    2px 2px 0 rgba(0, 0, 0, 0.55);
 }
 
 .mc-q2d-inspector p {

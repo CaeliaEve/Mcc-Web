@@ -17,6 +17,7 @@ import { loadTelemetry, receiveTelemetry, renderTelemetry, setAstroPopover, setN
 import { getAlertsState, renderAlertChannels, renderAlertInstances } from './alerts.mjs';
 import { closeWaypoints, isWaypointsOpen, loadWaypoints } from './waypoints.mjs';
 import { closePacketTap, isPacketTapOpen, loadPacketTap } from './packet_tap.mjs';
+import { renderMobileNav } from './mobile.mjs';
 
 export const pingStates = new Map();
 
@@ -292,6 +293,7 @@ export function selectInstance(id) {
   renderAfkStatus();
   renderTelemetry();
   renderAuthPrompt();
+  renderMobileNav();
   if (changed) {
     if (isWaypointsOpen()) {
       if (id == null) closeWaypoints();
@@ -464,6 +466,7 @@ export function activateTab(tab) {
     sendSubscribeView(tab);
     notifyViews('onTabChanged', tab);
   }
+  renderMobileNav();
 }
 
 export async function setTab(tab) {

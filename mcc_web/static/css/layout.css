@@ -110,6 +110,12 @@
   overflow: auto;
 }
 
+.mc-tablet-rail-bar,
+.mc-mobile-quests-switch,
+.mc-bottom-nav {
+  display: none;
+}
+
 .mc-tabs {
   display: flex;
   flex: 0 0 auto;

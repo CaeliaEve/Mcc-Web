@@ -195,10 +195,12 @@ export function chip(item, choice = false) {
 }
 
 export function attachItemTooltips(root) {
+  const isTouch = () => Boolean(gtnhState.app?.isCoarsePointer?.());
   root.addEventListener('mouseenter', (event) => {
-    if (items.has(event.target)) showTooltip(event.target, event);
+    if (!isTouch() && items.has(event.target)) showTooltip(event.target, event);
   }, true);
   root.addEventListener('mousemove', (event) => {
+    if (isTouch()) return;
     const owner = event.target.closest?.('.mc-slot, .mc-item-chip, .mc-q2d-node');
     if (!items.has(owner)) return;
     if (owner === gtnhState.tooltipOwner) gtnhState.app.moveTooltip(event);
@@ -208,7 +210,7 @@ export function attachItemTooltips(root) {
     if (event.target === gtnhState.tooltipOwner) hideTooltip();
   }, true);
   root.addEventListener('focus', (event) => {
-    if (items.has(event.target)) showTooltip(event.target, event.target);
+    if (!isTouch() && items.has(event.target)) showTooltip(event.target, event.target);
   }, true);
   root.addEventListener('blur', (event) => {
     if (event.target === gtnhState.tooltipOwner) hideTooltip();

@@ -1,4 +1,155 @@
-/* Layer: responsive - Viewport breakpoints and reduced-motion / forced-colors rules. */
+/* Layer: responsive - 4-breakpoint mobile/tablet/desktop layout, safe-area insets, and a11y rules. */
+
+/* Desktop (> 1180px): hide drawer triggers and mobile controls. */
+@media (min-width: 1180.02px) {
+  .mc-menu-btn,
+  .mc-mobile-menu-btn,
+  .mc-drawer-toggle,
+  .mc-drawer-backdrop,
+  .mc-drawer {
+    display: none;
+  }
+}
+
+/* Tablet (768px – 1180px): 64px expandable avatar rail + 320px slide-out 2D Quest Inspector. */
+@media (min-width: 768px) and (max-width: 1180px) {
+  .mc-menu-btn,
+  .mc-mobile-menu-btn,
+  .mc-drawer-toggle,
+  .mc-drawer-backdrop,
+  .mc-drawer {
+    display: none;
+  }
+
+  .mc-workspace {
+    grid-template-columns: 64px minmax(0, 1fr);
+    gap: 8px;
+    padding: 8px;
+  }
+
+  .mc-tablet-rail-bar {
+    display: flex;
+    justify-content: center;
+  }
+
+  .mc-tablet-rail-toggle {
+    width: 100%;
+    min-height: 36px;
+    font-weight: 700;
+  }
+
+  body:not(.is-tablet-rail-expanded) #desktop-sidebar {
+    overflow-x: hidden;
+    padding-inline: 0;
+  }
+
+  body:not(.is-tablet-rail-expanded) #desktop-sidebar > section:not(:first-of-type),
+  body:not(.is-tablet-rail-expanded) #desktop-sidebar > footer {
+    display: none;
+  }
+
+  body:not(.is-tablet-rail-expanded) #desktop-sidebar > section:first-of-type {
+    padding: 6px 4px;
+  }
+
+  body:not(.is-tablet-rail-expanded) #desktop-sidebar > section:first-of-type > .mc-panel-header {
+    justify-content: center;
+    margin-block-end: 6px;
+  }
+
+  body:not(.is-tablet-rail-expanded) #roster-title,
+  body:not(.is-tablet-rail-expanded) #roster-online-summary {
+    display: none;
+  }
+
+  body:not(.is-tablet-rail-expanded) #btn-add-instance {
+    width: 44px;
+    min-height: 36px;
+    padding: 4px;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+
+  body:not(.is-tablet-rail-expanded) #instance-roster-list {
+    padding: 0;
+    gap: 6px;
+  }
+
+  body:not(.is-tablet-rail-expanded) #instance-roster-list .mc-roster-card {
+    justify-content: center;
+    padding: 4px;
+  }
+
+  body:not(.is-tablet-rail-expanded) #instance-roster-list .mc-roster-select {
+    flex: 0 0 auto;
+    justify-content: center;
+    padding: 2px;
+  }
+
+  body:not(.is-tablet-rail-expanded) #instance-roster-list .mc-roster-info,
+  body:not(.is-tablet-rail-expanded) #instance-roster-list .mc-roster-meta,
+  body:not(.is-tablet-rail-expanded) #instance-roster-list .mc-roster-actions {
+    display: none;
+  }
+
+  body:not(.is-tablet-rail-expanded) #instance-roster-list .mc-avatar {
+    flex: 0 0 36px;
+    width: 36px;
+    height: 36px;
+  }
+
+  body.is-tablet-rail-expanded #desktop-sidebar {
+    position: fixed;
+    z-index: 65;
+    inset: 0 auto 0 0;
+    width: min(310px, 84vw);
+    padding: max(10px, env(safe-area-inset-top)) 10px max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+    border-inline-end: 2px solid var(--mc-edge);
+    background: var(--mc-page);
+    box-shadow: 6px 0 0 rgba(0, 0, 0, 0.55);
+  }
+
+  body.is-tablet-rail-expanded .mc-tablet-rail-bar {
+    justify-content: flex-end;
+  }
+
+  body.is-tablet-rail-expanded .mc-tablet-rail-toggle {
+    width: auto;
+    min-width: 40px;
+  }
+
+  .mc-book-layout {
+    grid-template-columns: 200px minmax(0, 1fr);
+  }
+
+  .mc-q2d-layout {
+    position: relative;
+    grid-template-columns: 180px minmax(0, 1fr);
+    overflow: hidden;
+  }
+
+  .mc-q2d-inspector-toggle {
+    display: inline-flex;
+  }
+
+  .mc-q2d-inspector {
+    position: absolute;
+    inset: 0 0 0 auto;
+    z-index: 18;
+    width: min(320px, 88%);
+    min-height: 100%;
+    max-height: 100%;
+    border-inline-end: 0;
+    background: var(--mc-panel);
+    box-shadow: -4px 0 0 rgba(0, 0, 0, 0.5);
+    transform: translateX(102%);
+    transition: transform 150ms steps(4, end);
+  }
+
+  .mc-q2d-inspector.is-tablet-open {
+    transform: translateX(0);
+  }
+}
 
 @media (max-width: 900px) {
   .mc-qpreset-topbar {
@@ -10,37 +161,27 @@
   }
 }
 
-@media (min-width: 1024px) {
-  .mc-menu-btn,
-  .mc-mobile-menu-btn,
-  .mc-drawer-toggle,
-  .mc-drawer-backdrop,
-  .mc-drawer {
-    display: none;
+/* Mobile & Compact (< 768px): Bottom Tab Bar / Landscape Rail, Bottom Sheets, and Touch Targets. */
+@media (max-width: 767.98px) {
+  .mc-app {
+    padding-bottom: var(--vv-bottom, 0px);
   }
-}
 
-@media (width < 1024px) {
+  .mc-topbar {
+    gap: 5px 7px;
+    padding: max(6px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) 6px max(8px, env(safe-area-inset-left));
+  }
+
   .mc-workspace {
     grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    padding: 6px;
   }
 
   .mc-sidebar {
     display: none;
   }
 
-  .mc-book-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-@media (max-width: 760px) {
-  .mc-topbar {
-    gap: 6px 8px;
-    padding: 6px 8px;
-  }
-
-  .mc-workspace,
   .mc-view {
     padding: 6px;
   }
@@ -49,10 +190,297 @@
     padding: 8px;
   }
 
+  /* Hide desktop tab strip labels; keep terminal utility buttons compactly accessible. */
+  #workspace-tabs > .mc-tab {
+    display: none;
+  }
+
+  #workspace-tabs {
+    justify-content: flex-end;
+    padding: 3px 4px;
+    border-bottom: 1px solid var(--mc-edge);
+  }
+
+  .mc-mobile-quests-switch {
+    display: flex;
+    flex: 0 0 auto;
+    gap: 4px;
+    padding: 4px 6px;
+    border-inline: 2px solid var(--mc-edge);
+    border-block-end: 2px solid var(--mc-edge);
+    background: var(--mc-card);
+  }
+
+  .mc-mobile-quests-switch > .mc-btn {
+    flex: 1 1 0;
+    min-height: 36px;
+  }
+
+  .mc-mobile-quests-switch > .mc-btn.is-active {
+    --btn-face: var(--mc-primary);
+    --btn-hi: var(--mc-primary-light);
+    --btn-lo: var(--mc-primary-shadow);
+    --btn-ink: #ffffff;
+    --btn-text-shadow: var(--mc-accent-text-shadow);
+    font-weight: 700;
+  }
+
+  /* Shared Bottom Nav styling (Portrait bottom bar, overridden to left rail in Landscape). */
+  .mc-bottom-nav {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    flex: 0 0 auto;
+    z-index: 50;
+    border-top: 2px solid var(--mc-edge);
+    background: var(--mc-panel);
+    box-shadow:
+      inset 0 2px 0 var(--mc-light),
+      0 -2px 0 rgba(0, 0, 0, 0.35);
+    padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+
+  .mc-bottom-nav-btn {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    min-width: 0;
+    min-height: 54px;
+    padding: 4px 2px;
+    border: 0;
+    border-inline-end: 1px solid var(--mc-edge);
+    background: transparent;
+    color: var(--mc-text-secondary);
+    cursor: pointer;
+    text-align: center;
+  }
+
+  .mc-bottom-nav-btn:last-child {
+    border-inline-end: 0;
+  }
+
+  .mc-bottom-nav-btn.is-active {
+    background: var(--mc-card);
+    color: var(--mc-text);
+    font-weight: 700;
+    box-shadow: inset 0 3px 0 var(--mc-gold);
+  }
+
+  html[data-theme="classic"] .mc-bottom-nav-btn.is-active {
+    box-shadow: inset 0 3px 0 #9e6a00;
+  }
+
+  .mc-mnav-icon {
+    font: 700 15px / 1 var(--font-mono);
+  }
+
+  .mc-mnav-label {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 11px;
+    line-height: 1.15;
+  }
+
+  .mc-mnav-badge {
+    position: absolute;
+    top: 3px;
+    right: 4px;
+    padding: 0 3px;
+    font-size: 10px;
+    line-height: 1.2;
+  }
+
+  .mc-drawer {
+    padding: max(10px, env(safe-area-inset-top)) 10px max(14px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+  }
+
+  /* Soft keyboard open: hide Bottom Tab Bar so command input docks cleanly above keyboard. */
+  html.is-keyboard-open .mc-bottom-nav {
+    display: none;
+  }
+
+  /* Bottom Sheet presentation for modals on mobile (< 768px). */
+  .mc-modal-backdrop:not(#quest-presets-modal):not(#confirm-modal):not(#pin-unlock-modal) {
+    align-items: end;
+    padding: 0;
+  }
+
+  .mc-modal-backdrop:not(#quest-presets-modal):not(#confirm-modal):not(#pin-unlock-modal) > .mc-modal {
+    width: 100%;
+    max-width: 100%;
+    max-height: 88dvh;
+    border-inline: 0;
+    border-bottom: 0;
+    padding-bottom: max(14px, env(safe-area-inset-bottom));
+  }
+
   .mc-modal-alerts {
     padding: 12px;
   }
 
+  /* Touch-friendly controls across views. */
+  .mc-cmd-dock > .mc-input {
+    min-height: 40px;
+  }
+
+  .mc-cmd-dock > .mc-btn,
+  .mc-trade-controls > .mc-btn,
+  .mc-quest-actions > .mc-btn {
+    min-height: 44px;
+  }
+
+  .mc-book-layout,
+  .mc-afk-grid,
+  .mc-inv-layout,
+  .mc-container-layout,
+  .mc-q2d-layout,
+  .mc-vm-autobuy-layout,
+  .mc-ops-audit-filters {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Inventory 9-column full-width touch scaling without horizontal overflow. */
+  .mc-inv-grid-9 {
+    grid-template-columns: repeat(9, minmax(0, 1fr));
+    gap: 3px;
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .mc-inv-grid-4 {
+    grid-template-columns: repeat(4, minmax(38px, 44px));
+  }
+
+  /* Vending horizontal scroll-snap coin strip & generous Buy buttons. */
+  .mc-coin-grid {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 6px;
+    overflow-x: auto;
+    padding-bottom: 4px;
+    scroll-snap-type: x mandatory;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .mc-coin-tile {
+    flex: 0 0 auto;
+    min-width: 132px;
+    scroll-snap-align: start;
+  }
+
+  .mc-trade-controls {
+    display: grid;
+    grid-template-columns: 4.5rem repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .mc-trade-controls > .mc-qty-input {
+    width: 100%;
+    min-height: 44px;
+  }
+
+  .mc-trade-controls > [data-action="subscribe"] {
+    grid-column: 1 / -1;
+  }
+
+  /* 2D Quest Book: horizontal chapter strip + full-bleed canvas + 3-snap Bottom Sheet inspector. */
+  .mc-q2d-layout {
+    --q2d-height: clamp(320px, 56dvh, 560px);
+    padding-bottom: 54px;
+  }
+
+  .mc-q2d-chapters {
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(118px, 42%);
+    max-height: none;
+  }
+
+  .mc-q2d-zoom {
+    margin-inline-start: 0;
+  }
+
+  .mc-q2d-inspector {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: calc(56px + env(safe-area-inset-bottom));
+    z-index: 45;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    height: 48px;
+    max-height: 82dvh;
+    padding: 0;
+    overflow: hidden;
+    border-inline: 0;
+    border-bottom: 0;
+    background: var(--mc-panel);
+    box-shadow:
+      inset 0 2px 0 var(--mc-light),
+      0 -4px 0 rgba(0, 0, 0, 0.45);
+    transition: height 160ms steps(4, end);
+  }
+
+  .mc-q2d-inspector[data-snap="collapsed"] {
+    height: 48px;
+  }
+
+  .mc-q2d-inspector[data-snap="half"] {
+    height: 40dvh;
+  }
+
+  .mc-q2d-inspector[data-snap="full"] {
+    height: 80dvh;
+  }
+
+  .mc-q2d-sheet-bar {
+    display: flex;
+    flex: 0 0 auto;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    width: 100%;
+    min-height: 48px;
+    padding: 6px 12px;
+    border: 0;
+    border-bottom: 1px solid var(--mc-edge);
+    background: var(--mc-card);
+    color: var(--mc-text);
+    cursor: pointer;
+    touch-action: none;
+  }
+
+  .mc-q2d-sheet-bar .mc-sheet-handle {
+    margin: 0 auto 2px;
+  }
+
+  .mc-q2d-sheet-title {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+    font-weight: 700;
+  }
+
+  .mc-q2d-inspector-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    padding: 10px;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+
+  .mc-q2d-inspector[data-snap="collapsed"] .mc-q2d-inspector-body {
+    display: none;
+  }
+
+  /* Quest preset modal mobile tweaks. */
   .mc-qpreset-bar {
     gap: 6px 8px;
   }
@@ -102,42 +530,135 @@
   .mc-alert-history-row > .mc-badge {
     justify-self: end;
   }
+}
 
-  .mc-afk-grid,
-  .mc-inv-layout,
-  .mc-container-layout,
-  .mc-q2d-layout,
-  .mc-vm-autobuy-layout {
+/* Phone Landscape (640px – 767.98px): 52px Left Vertical Icon Rail maximizing vertical workspace. */
+@media (min-width: 640px) and (max-width: 767.98px) {
+  .mc-app {
+    display: grid;
+    grid-template-columns: calc(52px + env(safe-area-inset-left)) minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .mc-topbar {
+    grid-column: 2;
+    grid-row: 1;
+    padding: 5px max(8px, env(safe-area-inset-right)) 5px 8px;
+  }
+
+  .mc-topbar .mc-hud-actions {
+    display: none;
+  }
+
+  .mc-workspace {
+    grid-column: 2;
+    grid-row: 2;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .mc-bottom-nav {
+    grid-column: 1;
+    grid-row: 1 / -1;
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: repeat(5, minmax(0, 1fr));
+    border-top: 0;
+    border-inline-end: 2px solid var(--mc-edge);
+    box-shadow: inset -2px 0 0 var(--mc-shadow);
+    padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left);
   }
 
-  .mc-ops-audit-filters {
-    grid-template-columns: minmax(0, 1fr);
+  .mc-bottom-nav-btn {
+    min-height: 44px;
+    border-inline-end: 0;
+    border-bottom: 1px solid var(--mc-edge);
   }
 
-  .mc-q2d-layout {
-    --q2d-height: clamp(290px, 55vh, 520px);
+  .mc-bottom-nav-btn:last-child {
+    border-bottom: 0;
   }
 
-  .mc-q2d-chapters {
-    grid-auto-flow: column;
-    grid-auto-columns: minmax(115px, 38%);
-    max-height: none;
+  .mc-bottom-nav-btn.is-active {
+    box-shadow: inset 3px 0 0 var(--mc-gold);
+  }
+
+  .mc-mnav-label {
+    font-size: 9px;
   }
 
   .mc-q2d-inspector {
-    min-height: 0;
-    max-height: none;
+    left: calc(52px + env(safe-area-inset-left));
+    bottom: 0;
+  }
+}
+
+/* Phone Portrait (< 640px): Compact Pixel Top Capsule + 5-Slot Bottom Tab Bar. */
+@media (max-width: 639.98px) {
+  .mc-topbar {
+    flex-wrap: nowrap;
+    gap: 6px;
+    min-height: 44px;
   }
 
-  .mc-q2d-zoom {
-    margin-inline-start: 0;
+  .mc-topbar .mc-brand {
+    padding: 2px;
+    flex: 0 0 auto;
   }
 
-  .mc-inv-grid-9 {
-    grid-template-columns: repeat(9, minmax(0, 1fr));
-    gap: 3px;
-    max-width: 438px;
+  .mc-topbar .mc-brand > span,
+  #top-active-server,
+  #top-active-dim,
+  #btn-top-ping,
+  .mc-topbar .mc-hud-actions {
+    display: none;
+  }
+
+  .mc-topbar .mc-active-instance {
+    display: inline-flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  #top-active-player {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 13px;
+  }
+
+  .mc-topbar .mc-mode-switch {
+    flex: 0 0 auto;
+    padding: 2px;
+  }
+
+  .mc-topbar .mc-mode-switch > .mc-mode-btn {
+    min-height: 28px;
+    padding: 2px 6px;
+    font-size: 11px;
+  }
+
+  .mc-telemetry-bar {
+    gap: 4px 6px;
+    padding: 4px 6px;
+  }
+
+  .mc-telemetry-meter {
+    width: 42px;
+  }
+
+  .mc-hotbar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .mc-hotbar-slot {
+    flex: 0 0 auto;
+    min-height: 38px;
   }
 }
 
@@ -197,12 +718,11 @@
   }
 
   #alerts-modal {
-    padding: 6px;
+    padding: 0;
   }
 
   .mc-modal-alerts {
-    max-height: calc(100vh - 12px);
-    max-height: calc(100dvh - 12px);
+    max-height: 90dvh;
     padding: 8px;
   }
 
@@ -240,10 +760,7 @@
     grid-row: 1;
   }
 
-  .mc-wp-form-row {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
+  .mc-wp-form-row,
   .mc-wp-row {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -278,8 +795,13 @@
 
 @media (prefers-reduced-motion: reduce) {
   .mc-drawer,
-  .mc-q2d-node.is-claimable .mc-q2d-node-mark {
+  .mc-q2d-node.is-claimable .mc-q2d-node-mark,
+  .mc-slot.is-touch-source {
     animation: none;
+  }
+
+  .mc-q2d-inspector {
+    transition: none;
   }
 }
 

@@ -231,8 +231,12 @@ export function setupAutoBuy(view) {
   const master = view.parts['auto-enabled'];
   master.addEventListener('change', () => saveAutoBuy(view, { enabled: master.checked }));
   setInterval(() => {
+    if (typeof document !== 'undefined' && document.hidden) return;
     if (gtnhState.tab === view.key && usable(view)) renderVendingClock(view);
   }, 1000);
+  gtnhState.app?.onVisibilityChange?.((visibleNow) => {
+    if (visibleNow && gtnhState.tab === view.key && usable(view)) renderVendingClock(view);
+  });
 }
 
 export async function loadMissingTargets(view, data, get, current) {

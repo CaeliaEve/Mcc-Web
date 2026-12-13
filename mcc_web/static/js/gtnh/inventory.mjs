@@ -117,6 +117,103 @@ export function clearDragState(view) {
   }
 }
 
+function attachLongPress(node, onTrigger) {
+  let timer = null;
+  let origin = null;
+  let fired = false;
+  const clear = () => {
+    if (timer != null) clearTimeout(timer);
+    timer = null;
+    origin = null;
+  };
+  node.addEventListener('pointerdown', (event) => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    if (event.pointerType === 'mouse' && !gtnhState.app?.isCoarsePointer?.()) return;
+    clear();
+    fired = false;
+    origin = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    timer = setTimeout(() => {
+      timer = null;
+      fired = true;
+      try { navigator.vibrate?.(15); } catch (_) { /* ignore */ }
+      onTrigger(event);
+    }, 450);
+  });
+  node.addEventListener('pointermove', (event) => {
+    if (!origin || event.pointerId !== origin.id) return;
+    if (Math.hypot(event.clientX - origin.x, event.clientY - origin.y) >= 8) clear();
+  });
+  node.addEventListener('pointerup', clear);
+  node.addEventListener('pointercancel', clear);
+  node.addEventListener('click', (event) => {
+    if (!fired) return;
+    fired = false;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
+}
+
+function openBackpackActionSheet(view, slot) {
+  const openSheet = gtnhState.app?.openTouchActionSheet;
+  if (!openSheet || !view.data || view.pending) return;
+  const item = view.slots.get(slot)?.item;
+  view.selected = slot;
+  render(view);
+  const title = occupied(item)
+    ? `${plainName(item)} (#${slot})`
+    : t('inv.detail_title_slot', { slot });
+  const actions = [];
+  if (slot >= 36 && slot <= 44) {
+    actions.push({
+      label: t('touch.hold'),
+      primary: true,
+      onSelect: () => void write(view, '/hotbar', { slot: slot - 36 }, t('inv.toast_held', { slot: slot - 35 })),
+    });
+  }
+  actions.push(
+    {
+      label: t('touch.drop_one'),
+      disabled: !occupied(item),
+      onSelect: () => drop(view, false),
+    },
+    {
+      label: t('touch.drop_all'),
+      danger: true,
+      disabled: !occupied(item),
+      onSelect: () => drop(view, true),
+    },
+    {
+      label: t('touch.use_held'),
+      onSelect: () => void write(view, '/use', {}, t('inv.toast_used')),
+    },
+  );
+  openSheet({ title, actions });
+}
+
+function openContainerActionSheet(view, slot, item) {
+  const openSheet = gtnhState.app?.openTouchActionSheet;
+  if (!openSheet || !usable(view) || view.containerPending || !view.container?.open) return;
+  const title = occupied(item) ? `${plainName(item)} (#${slot})` : t('inv.detail_title_slot', { slot });
+  openSheet({
+    title,
+    actions: [
+      {
+        label: t('touch.quick_move'),
+        primary: true,
+        onSelect: () => void clickContainerSlot(view, slot, 0, 1),
+      },
+      {
+        label: t('touch.split_half'),
+        onSelect: () => void clickContainerSlot(view, slot, 1, 0),
+      },
+      {
+        label: t('touch.pick_place'),
+        onSelect: () => void clickContainerSlot(view, slot, 0, 0),
+      },
+    ],
+  });
+}
+
 export function swapSlots(view, fromSlot, toSlot) {
   if (!view.data || view.pending || fromSlot === toSlot) return;
   void write(view, '/swap', { from_slot: fromSlot, to_slot: toSlot }, t('inv.toast_swapped'), {
@@ -169,6 +266,7 @@ export function setupInventory(view) {
       node.addEventListener('dragend', () => {
         clearDragState(view);
       });
+      attachLongPress(node, () => openBackpackActionSheet(view, slot));
       view.slots.set(slot, { node, item: undefined });
       view.parts[part].append(node);
     }
@@ -214,6 +312,14 @@ export function setupContainer(view) {
       const slot = Number(btn.dataset.cSlot);
       if (Number.isInteger(slot)) {
         void clickContainerSlot(view, slot, 1, 0);
+      }
+    });
+    attachLongPress(grid, (event) => {
+      const btn = event.target.closest?.('button[data-c-slot]');
+      if (!btn || btn.disabled || !usable(view)) return;
+      const slot = Number(btn.dataset.cSlot);
+      if (Number.isInteger(slot)) {
+        openContainerActionSheet(view, slot, items.get(btn));
       }
     });
   }
@@ -419,10 +525,12 @@ export function renderInventory(view, data) {
   for (const [slot, record] of view.slots) {
     const item = slots.get(slot);
     const node = record.node;
-    const canDrag = occupied(item) && !view.pending && !hasCursor;
+    const isTouchDevice = Boolean(gtnhState.app?.isCoarsePointer?.());
+    const canDrag = occupied(item) && !view.pending && !hasCursor && !isTouchDevice;
     node.draggable = canDrag;
     node.classList.toggle('is-held', held !== null && slot === 36 + held);
     node.classList.toggle('is-selected', slot === view.selected);
+    node.classList.toggle('is-touch-source', slot === view.selected);
     node.classList.toggle('is-empty', !occupied(item));
     node.classList.toggle('is-draggable', canDrag);
     node.setAttribute('aria-pressed', String(slot === view.selected));

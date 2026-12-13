@@ -69,6 +69,7 @@ export const quests2dShell = `
         <button type="button" class="mc-btn mc-btn-sm" data-action="zoom-reset" data-part="zoom" aria-label="Reset zoom to 100%" data-i18n-aria="quest.2d_zoom_reset_aria">100%</button>
         <button type="button" class="mc-btn mc-btn-sm" data-action="zoom-in" aria-label="Zoom +" data-i18n-aria="quest.zoom_in">+</button>
         <button type="button" class="mc-btn mc-btn-sm" data-action="fit" data-i18n="quest.fit">Fit View</button>
+        <button type="button" class="mc-btn mc-btn-sm mc-q2d-inspector-toggle" data-action="toggle-inspector" data-i18n="q2d.inspector_toggle">Details</button>
       </div>
     </div>
     ${questPresetBar}
@@ -81,8 +82,18 @@ export const quests2dShell = `
           <div data-part="nodes"></div>
         </div>
         <p class="mc-q2d-empty" data-part="empty"></p>
+        <div class="mc-q2d-fabs" role="group" aria-label="Canvas quick controls">
+          <button type="button" class="mc-btn mc-q2d-fab" data-action="next-claimable" aria-label="Jump to next claimable quest" data-i18n-aria="q2d.fab_next" title="Jump to next claimable quest" data-i18n-title="q2d.fab_next">★</button>
+          <button type="button" class="mc-btn mc-q2d-fab" data-action="fit" aria-label="Fit view" data-i18n-aria="q2d.fab_fit" title="Fit view" data-i18n-title="q2d.fab_fit">⊞</button>
+        </div>
       </div>
-      <aside class="mc-subpanel mc-q2d-inspector" data-part="inspector" aria-label="Quest details" data-i18n-aria="quest.2d_inspector_aria"></aside>
+      <aside class="mc-subpanel mc-q2d-inspector" data-part="inspector-shell" data-snap="collapsed" aria-label="Quest details" data-i18n-aria="quest.2d_inspector_aria">
+        <button type="button" class="mc-q2d-sheet-bar" data-action="cycle-sheet" data-part="sheet-handle" aria-label="Toggle quest details sheet" data-i18n-aria="q2d.sheet_toggle">
+          <span class="mc-sheet-handle" aria-hidden="true"></span>
+          <span class="mc-q2d-sheet-title" data-part="sheet-title"></span>
+        </button>
+        <div class="mc-q2d-inspector-body" data-part="inspector"></div>
+      </aside>
     </div>`;
 
 export function formatQuestCooldown(seconds) {
@@ -388,8 +399,35 @@ export function renderQuestChapters2D(view, chapters) {
   restoreFocus?.focus({ preventScroll: true });
 }
 
+export function setQuestSheetSnap(view, snap) {
+  const shell = view?.parts?.['inspector-shell'];
+  if (!shell) return;
+  const next = ['collapsed', 'half', 'full'].includes(snap) ? snap : 'collapsed';
+  view.sheetSnap = next;
+  shell.dataset.snap = next;
+}
+
+export function cycleQuestSheetSnap(view) {
+  const order = ['collapsed', 'half', 'full'];
+  const curr = view?.sheetSnap || 'collapsed';
+  setQuestSheetSnap(view, order[(order.indexOf(curr) + 1) % order.length]);
+}
+
+export function jumpNextClaimable2D(view) {
+  const nodes = view?.canvas?.nodes;
+  if (!nodes?.size) return;
+  const claimables = [...nodes.entries()].filter(([, { quest }]) => quest.can_claim && !quest.claimed);
+  if (!claimables.length) return;
+  const idx = claimables.findIndex(([id]) => id === view.selected);
+  const [nextId] = claimables[(idx + 1) % claimables.length];
+  selectQuest2D(view, nextId, true);
+  if (typeof window !== 'undefined' && window.innerWidth < 768) setQuestSheetSnap(view, 'half');
+}
+
 export function renderQuestInspector(view, quest) {
   const part = view.parts.inspector;
+  const sheetTitle = view.parts['sheet-title'];
+  if (sheetTitle) sheetTitle.textContent = quest ? String(quest.name || '').replace(/§./g, '') : t('quest.2d_inspector_title');
   if (view.canvas.inspected === quest) return;
   view.canvas.inspected = quest;
   if (!quest) {
@@ -449,7 +487,7 @@ export function renderQuestInspector(view, quest) {
   }
 }
 
-export function selectQuest2D(view, id, focus = false) {
+export function selectQuest2D(view, id, focus = false, fromTap = false) {
   const { canvas } = view;
   const record = canvas.nodes.get(id);
   if (!record) return;
@@ -461,6 +499,9 @@ export function selectQuest2D(view, id, focus = false) {
   }
   renderQuestInspector(view, record.quest);
   updateButtons(view);
+  if (fromTap && typeof window !== 'undefined' && window.innerWidth < 768) {
+    setQuestSheetSnap(view, 'half');
+  }
   if (focus) {
     centerCanvasNode(view, record);
     record.button.focus({ preventScroll: true });
