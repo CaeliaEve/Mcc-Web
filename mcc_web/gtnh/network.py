@@ -404,8 +404,11 @@ class _SrvUdpProtocol(asyncio.DatagramProtocol):
         self._future = response_future
 
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
-        if isinstance(transport, asyncio.DatagramTransport):
-            transport.sendto(self._query_packet)
+        # CPython 3.10/3.11 _SelectorDatagramTransport does not subclass asyncio.DatagramTransport;
+        # duck-type sendto() so SRV UDP queries work uniformly across Python 3.10-3.14+.
+        sendto = getattr(transport, "sendto", None)
+        if callable(sendto):
+            sendto(self._query_packet)
 
     def datagram_received(self, data: bytes, addr: tuple[str | Any, ...]) -> None:
         if self._future.done() or len(data) < 2:

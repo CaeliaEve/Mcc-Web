@@ -32,6 +32,7 @@ from mcc_web.gtnh.network import (
     DNS_QTYPE_SRV,
     ProxyError,
     SrvRecord,
+    _SrvUdpProtocol,
     _encode_dns_qname,
     _read_dns_name,
     _read_resolv_conf_servers,
@@ -64,7 +65,8 @@ from mcc_web.gtnh.protocol import (
     encode_packet,
 )
 from mcc_web.instances import MultiInstanceManager
-from mcc_web.server import create_app
+from mcc_web.rate_limit import DualRateLimiter
+from mcc_web.server import APP_CTX_KEY, create_app
 
 
 class _DummyWriter:
@@ -246,6 +248,29 @@ def test_srv_dns_wire_codec_pointer_compression_and_loop_guard(tmp_path: Path) -
     fake_winreg.EnumKey.side_effect = _fake_enum
     with patch("mcc_web.gtnh.network.winreg", fake_winreg):
         assert _read_windows_registry_servers() == [("9.9.9.9", 53), ("1.0.0.1", 53), ("8.8.4.4", 53)]
+
+
+def test_srv_udp_protocol_duck_types_sendto_for_py310_py311() -> None:
+    """CPython 3.10/3.11 _SelectorDatagramTransport does not subclass asyncio.DatagramTransport."""
+
+    class _Py310LikeTransport(asyncio.BaseTransport):
+        def __init__(self) -> None:
+            super().__init__()
+            self.sent: list[bytes] = []
+
+        def sendto(self, data: bytes, addr: Any = None) -> None:
+            self.sent.append(data)
+
+    async def _run() -> None:
+        loop = asyncio.get_running_loop()
+        fut: asyncio.Future[bytes] = loop.create_future()
+        proto = _SrvUdpProtocol(b"\x12\x34query", 0x1234, fut)
+        fake_transport = _Py310LikeTransport()
+        assert not isinstance(fake_transport, asyncio.DatagramTransport)
+        proto.connection_made(fake_transport)
+        assert fake_transport.sent == [b"\x12\x34query"]
+
+    asyncio.run(_run())
 
 
 def test_srv_udp_mock_server_skip_rules_fallback_and_client_virtual_host() -> None:
@@ -1214,7 +1239,10 @@ class TestV06Wave2RestApi(AioHTTPTestCase):
             default_proc_mgr=self.bot,
             cfg_manager=self.config_mgr,
         )
-        return create_app(self.config_mgr, self.bot, self.instance_mgr)
+        app = create_app(self.config_mgr, self.bot, self.instance_mgr)
+        # Keep ping endpoint assertions deterministic on fast loopback (rate limiting is tested separately).
+        app[APP_CTX_KEY].rate_limiter = DualRateLimiter(ping_rate=100.0, ping_burst=100.0)
+        return app
 
     async def test_egress_ping_packet_tap_and_waypoints_endpoints(self) -> None:
         # 1. GET /api/network/egress (auth + zero credential exposure)

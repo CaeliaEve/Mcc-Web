@@ -5,7 +5,8 @@ from __future__ import annotations
 from dataclasses import is_dataclass
 import importlib
 from pathlib import Path
-from setuptools import PackageFinder
+import pkgutil
+import re
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -89,5 +90,18 @@ def test_server_and_gtnh_reexport_identity_contracts() -> None:
 
 
 def test_setuptools_package_discovery_includes_routes_and_gtnh() -> None:
-    packages = set(PackageFinder.find(where=str(REPO_ROOT), include=["mcc_web*"]))
-    assert {"mcc_web", "mcc_web.gtnh", "mcc_web.routes"}.issubset(packages)
+    pyproject = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    assert re.search(r'include\s*=\s*\[\s*"mcc_web\*"\s*\]', pyproject)
+
+    root_pkg = importlib.import_module("mcc_web")
+    discovered = {"mcc_web"}
+    for modinfo in pkgutil.walk_packages(root_pkg.__path__, prefix="mcc_web."):
+        if modinfo.ispkg:
+            discovered.add(modinfo.name)
+    assert {"mcc_web", "mcc_web.gtnh", "mcc_web.routes"}.issubset(discovered)
+    for rel in (
+        Path("mcc_web/__init__.py"),
+        Path("mcc_web/gtnh/__init__.py"),
+        Path("mcc_web/routes/__init__.py"),
+    ):
+        assert (REPO_ROOT / rel).is_file()
