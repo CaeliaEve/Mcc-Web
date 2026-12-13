@@ -51,7 +51,16 @@ mcc-web = "mcc_web.main:main"
 include = ["mcc_web*"]
 
 [tool.setuptools.package-data]
-mcc_web = ["static/*.html", "static/*.js", "static/*.css", "static/*.svg", "static/*.json"]
+mcc_web = [
+    "static/*.html",
+    "static/*.js",
+    "static/*.css",
+    "static/*.svg",
+    "static/*.json",
+    "static/css/*.css",
+    "static/js/*.mjs",
+    "static/js/*/*.mjs",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

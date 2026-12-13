@@ -1,11 +1,13 @@
 """Tests for the Minecraft pixel UI served by the aiohttp application."""
 
+import json
 import re
 import shutil
 import subprocess
 from html.parser import HTMLParser
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from urllib.parse import urlsplit
 
 from aiohttp.test_utils import AioHTTPTestCase
 
@@ -14,11 +16,13 @@ from mcc_web.gtnh.client import GtnhClient
 from mcc_web.instances import MultiInstanceManager
 from mcc_web.server import create_app
 
+STATIC_DIR = Path(__file__).resolve().parents[1] / "mcc_web" / "static"
 CSS = "/static/mc-theme.css"
 I18N_JS = "/static/i18n.js"
 APP_JS = "/static/app.js"
 VIEWS_JS = "/static/gtnh_views.js"
 GTNH_VIEWS = {"inventory", "quests", "quests-2d", "vending"}
+CSS_IMPORT = re.compile(r"""@import\s+url\(\s*['"](\./css/[^'"]+\.css)['"]\s*\)""")
 
 ID_LOOKUP = re.compile(r"(?<![\w$])(?:\$|getElementById)\s*\(([^()]*)\)")
 JS_ID = re.compile(r"""(['"`])([\w:-]+)\1""")
@@ -36,8 +40,11 @@ class IndexMarkup(HTMLParser):
         super().__init__()
         self.root = {}
         self.elements = {}
+        self.meta = {}
         self.stylesheets = set()
+        self.raw_stylesheets = set()
         self.scripts = set()
+        self.raw_scripts = set()
         self.feed(html)
         self.close()
 
@@ -49,12 +56,20 @@ class IndexMarkup(HTMLParser):
         attrs = dict(attrs)
         if tag == "html":
             self.root = attrs
+        if tag == "meta" and "name" in attrs:
+            self.meta[attrs["name"]] = attrs.get("content", "")
         if "id" in attrs:
             self.elements[attrs["id"]] = (tag, attrs)
         if tag == "link" and "stylesheet" in (attrs.get("rel") or "").split():
-            self.stylesheets.add(attrs.get("href"))
+            href = attrs.get("href")
+            if href:
+                self.raw_stylesheets.add(href)
+                self.stylesheets.add(urlsplit(href).path)
         if tag == "script":
-            self.scripts.add(attrs.get("src"))
+            src = attrs.get("src")
+            if src:
+                self.raw_scripts.add(src)
+                self.scripts.add(urlsplit(src).path)
 
 
 class TestFrontend(AioHTTPTestCase):
@@ -74,13 +89,71 @@ class TestFrontend(AioHTTPTestCase):
         async with self.client.get(path) as response:
             self.assertEqual(response.status, 200, path)
             if content_type is not None:
-                self.assertEqual(response.content_type, content_type, path)
+                if isinstance(content_type, tuple):
+                    self.assertIn(response.content_type, content_type, path)
+                else:
+                    self.assertEqual(response.content_type, content_type, path)
             return await response.text(encoding="utf-8")
 
+    async def _get_css_bundle(self):
+        entry = await self._get_text(CSS, content_type="text/css")
+        parts = [entry]
+        for rel in CSS_IMPORT.findall(entry):
+            layer_path = "/static/" + rel.lstrip("./")
+            parts.append(await self._get_text(layer_path, content_type="text/css"))
+        return "\n".join(parts)
+
+    async def _get_esm_bundle(self, entry_path, subdirs):
+        parts = [await self._get_text(entry_path, content_type=("text/javascript", "application/javascript"))]
+        for subdir in subdirs:
+            folder = STATIC_DIR / "js" / subdir
+            for file_path in sorted(folder.glob("*.mjs")):
+                url = f"/static/js/{subdir}/{file_path.name}"
+                parts.append(await self._get_text(url, content_type=("text/javascript", "application/javascript")))
+        return "\n".join(parts)
+
+    async def _get_app_bundle(self):
+        return await self._get_esm_bundle(APP_JS, ("core", "app"))
+
+    async def _get_views_bundle(self):
+        return await self._get_esm_bundle(VIEWS_JS, ("gtnh",))
+
     def _function(self, source, name):
-        match = re.search(rf"(?ms)^( +)(?:async )?function {name}\([^\n]*\) \{{\n(.*?)^\1\}}", source)
+        match = re.search(
+            rf"(?ms)^(?P<indent> *)(?:export\s+)?(?:async\s+)?function {name}\([^\n]*\) \{{\n(?P<body>.*?)^(?P=indent)\}}",
+            source,
+        )
         self.assertIsNotNone(match, name)
-        return match[2]
+        return match["body"]
+
+    async def test_asset_fingerprinting_cache_headers_and_esm_mime(self):
+        html = await self._get_text("/", content_type="text/html")
+        index = IndexMarkup(html)
+        asset_v = index.meta.get("mcc-asset-v", "")
+        self.assertRegex(asset_v, r"^[0-9a-f]{8}$")
+        self.assertIn(f"{CSS}?v={asset_v}", index.raw_stylesheets)
+        for script in (I18N_JS, APP_JS, VIEWS_JS):
+            self.assertIn(f"{script}?v={asset_v}", index.raw_scripts)
+        self.assertIn(f'/static/logo.svg?v={asset_v}', html)
+        self.assertIn(f'/static/manifest.json?v={asset_v}', html)
+        # Strict CSP: no inline <script> blocks in index.html.
+        self.assertNotRegex(html, r"<script(?![^>]*\bsrc=)[^>]*>")
+
+        for path in (f"{CSS}?v={asset_v}", f"/static/js/app/main.mjs?v={asset_v}", f"/static/css/tokens.css?v={asset_v}"):
+            async with self.client.get(path) as response:
+                self.assertEqual(response.status, 200, path)
+                cache = response.headers.get("Cache-Control", "")
+                self.assertIn("immutable", cache, path)
+                self.assertIn("max-age=31536000", cache, path)
+                if path.startswith("/static/js/"):
+                    self.assertIn(response.content_type, ("text/javascript", "application/javascript"))
+
+        for path in (CSS, "/static/sw.js", f"/static/sw.js?v={asset_v}"):
+            async with self.client.get(path) as response:
+                self.assertEqual(response.status, 200, path)
+                cache = response.headers.get("Cache-Control", "")
+                self.assertIn("no-cache", cache, path)
+                self.assertNotIn("immutable", cache, path)
 
     async def test_index_serves_dual_theme_pixel_ui(self):
         html = await self._get_text("/", content_type="text/html")
@@ -99,7 +172,7 @@ class TestFrontend(AioHTTPTestCase):
         self.assertEqual(required_ids - index.ids, set())
 
     async def test_theme_stylesheet_defines_both_themes_and_pixel_styles(self):
-        css = await self._get_text(CSS)
+        css = await self._get_css_bundle()
         for theme in ("dark", "classic"):
             self.assertRegex(css, rf'html\[data-theme="{theme}"\]\s*\{{')
         for selector in (".mc-tooltip", ".mc-xp-bar", ".mc-slot", ".mc-c-a"):
@@ -108,8 +181,8 @@ class TestFrontend(AioHTTPTestCase):
 
     async def test_add_instance_modal_uses_generic_defaults_and_pixel_layout(self):
         html = await self._get_text("/")
-        app = await self._get_text(APP_JS)
-        css = await self._get_text(CSS)
+        app = await self._get_app_bundle()
+        css = await self._get_css_bundle()
         for source in (html, app):
             self.assertNotIn("btn-preset-server", source.lower())
 
@@ -139,73 +212,70 @@ class TestFrontend(AioHTTPTestCase):
         node = shutil.which("node")
         if node is None:
             self.skipTest("Node.js is required to exercise instance form validation")
-        app = (await self._get_text(APP_JS)).replace(
-            "\n})();", "\n  globalThis.addForm = { updateAddFields, addInstance };\n})();",
-        )
-        script = """
-            const assert = require('node:assert/strict');
+        roster_url = (STATIC_DIR / "js" / "app" / "roster.mjs").as_uri()
+        script = f"""
+            import assert from 'node:assert/strict';
             const fields = new Map();
-            const wrapper = () => ({ classList: { toggle() {} } });
-            const field = (id) => {
-                if (!fields.has(id)) {
+            const wrapper = () => ({{ classList: {{ toggle() {{}} }} }});
+            const field = (id) => {{
+                if (!fields.has(id)) {{
                     const parent = wrapper();
-                    fields.set(id, { ...wrapper(), closest: () => parent, focus() {}, querySelectorAll: () => [] });
-                }
+                    fields.set(id, {{ ...wrapper(), closest: () => parent, focus() {{}}, querySelectorAll: () => [] }});
+                }}
                 return fields.get(id);
-            };
-            const document = { readyState: 'loading', addEventListener() {}, getElementById: field };
-            const window = {};
+            }};
+            globalThis.document = {{ readyState: 'loading', addEventListener() {{}}, getElementById: field }};
+            globalThis.window = {{}};
             const form = field('add-instance-form');
-            const changes = { name: 'Test bot', host: 'mc.example.com', login: 'Alex', account_password: 'test-password' };
-            globalThis.FormData = class {
-                constructor(element) { assert.equal(element, form); }
-                get(key) {
+            const changes = {{ name: 'Test bot', host: 'mc.example.com', login: 'Alex', account_password: 'test-password' }};
+            globalThis.FormData = class {{
+                constructor(element) {{ assert.equal(element, form); }}
+                get(key) {{
                     if (key === 'account_type') return field('add-inst-account-type').value;
                     if (key === 'mode') return 'afk';
                     return changes[key] ?? null;
-                }
-                has(key) { return this.get(key) !== null; }
-            };
+                }}
+                has(key) {{ return this.get(key) !== null; }}
+            }};
             const requests = [];
-            globalThis.fetch = async (url, options) => {
+            globalThis.fetch = async (url, options) => {{
                 assert.equal(url, '/api/instances');
                 requests.push(JSON.parse(options.body));
-                return { ok: false, status: 400, text: async () => '{"error":"test response"}' };
-            };
-        """ + app + """
-            void (async () => {
-                const { updateAddFields, addInstance } = globalThis.addForm;
-                const login = field('add-inst-login');
-                const credentials = [field('add-inst-password'), field('add-inst-auth-url')];
-                for (const account of ['microsoft', 'yggdrasil', 'offline']) {
-                    field('add-inst-account-type').value = account;
-                    updateAddFields();
-                    assert.equal(login.required, account !== 'microsoft');
-                    for (const input of credentials) {
-                        assert.equal(input.required, account === 'yggdrasil');
-                        assert.equal(input.disabled, account !== 'yggdrasil');
-                        assert.equal(input.closest().hidden, account !== 'yggdrasil');
-                    }
-                    const before = requests.length;
-                    if (account === 'yggdrasil') {
-                        for (const value of ['', 'ftp://skin.example.com/api/yggdrasil']) {
-                            changes.auth_url = value;
-                            await addInstance();
-                            assert.equal(requests.length, before);
-                            assert.match(field('add-instance-error').textContent, /https:/);
-                        }
-                    }
-                    changes.auth_url = ' https://skin.example.com/api/yggdrasil ';
-                    await addInstance();
-                    assert.equal(requests.length, before + 1);
-                    assert.equal(requests.at(-1).account_type, account);
-                    assert.equal(requests.at(-1).auth_server_url,
-                        account === 'yggdrasil' ? changes.auth_url.trim() : undefined);
-                    assert.equal(requests.at(-1).password, account === 'yggdrasil' ? changes.account_password : undefined);
-                }
-            })().catch((error) => { console.error(error); process.exitCode = 1; });
+                return {{ ok: false, status: 400, text: async () => '{{"error":"test response"}}' }};
+            }};
+            const {{ updateAddFields, addInstance }} = await import({json.dumps(roster_url)});
+            const login = field('add-inst-login');
+            const credentials = [field('add-inst-password'), field('add-inst-auth-url')];
+            for (const account of ['microsoft', 'yggdrasil', 'offline']) {{
+                field('add-inst-account-type').value = account;
+                updateAddFields();
+                assert.equal(login.required, account !== 'microsoft');
+                for (const input of credentials) {{
+                    assert.equal(input.required, account === 'yggdrasil');
+                    assert.equal(input.disabled, account !== 'yggdrasil');
+                    assert.equal(input.closest().hidden, account !== 'yggdrasil');
+                }}
+                const before = requests.length;
+                if (account === 'yggdrasil') {{
+                    for (const value of ['', 'ftp://skin.example.com/api/yggdrasil']) {{
+                        changes.auth_url = value;
+                        await addInstance();
+                        assert.equal(requests.length, before);
+                        assert.match(field('add-instance-error').textContent, /https:/);
+                    }}
+                }}
+                changes.auth_url = ' https://skin.example.com/api/yggdrasil ';
+                await addInstance();
+                assert.equal(requests.length, before + 1);
+                assert.equal(requests.at(-1).account_type, account);
+                assert.equal(requests.at(-1).auth_server_url,
+                    account === 'yggdrasil' ? changes.auth_url.trim() : undefined);
+                assert.equal(requests.at(-1).password, account === 'yggdrasil' ? changes.account_password : undefined);
+            }}
         """
-        result = subprocess.run([node, "-"], input=script, encoding="utf-8", capture_output=True, timeout=10)
+        result = subprocess.run(
+            [node, "--input-type=module", "-"], input=script, encoding="utf-8", capture_output=True, timeout=10,
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
 
     async def test_password_change_ui_and_auth_session_wiring(self):
@@ -231,7 +301,7 @@ class TestFrontend(AioHTTPTestCase):
         self.assertEqual(index.elements["btn-save-password"][1]["type"], "submit")
         self.assertEqual(index.elements["password-error"][1]["role"], "alert")
 
-        app = await self._get_text(APP_JS)
+        app = await self._get_app_bundle()
         self.assertIn("apiFetch('/api/auth/check')", self._function(app, "checkSession"))
         self.assertIn("must_change_password === true", self._function(app, "setAuthenticated"))
         self.assertRegex(app, r"on\('password-form', 'submit', [^\n]+changePassword\(\)")
@@ -251,9 +321,9 @@ class TestFrontend(AioHTTPTestCase):
         self.assertRegex(self._function(app, "renewSession"), r"closeSocket\(\);\s*connectSocket\(\);")
 
     async def test_rendered_classes_match_theme_styles(self):
-        css = await self._get_text(CSS)
-        app = await self._get_text(APP_JS)
-        views = await self._get_text(VIEWS_JS)
+        css = await self._get_css_bundle()
+        app = await self._get_app_bundle()
+        views = await self._get_views_bundle()
         tooltip = self._function(app, "showTooltip")
         logs = self._function(app, "appendLogs")
         for selector, source in (
@@ -292,8 +362,8 @@ class TestFrontend(AioHTTPTestCase):
         self.assertIn("""`mc-badge${tone ? ` is-${tone}` : ''}`""", self._function(views, "badge"))
 
     async def test_scripts_use_instance_endpoints_and_keep_tokens_out_of_local_storage(self):
-        app = await self._get_text(APP_JS)
-        views = await self._get_text(VIEWS_JS)
+        app = await self._get_app_bundle()
+        views = await self._get_views_bundle()
         self.assertRegex(app, r"`/api/instances/\$\{[^}]+\}\$\{suffix\}`")
         for endpoint in ("/mode", "/afk", "/block/interact"):
             self.assertRegex(app, rf"""instanceUrl\(\s*[^,]+,\s*(['"]){re.escape(endpoint)}\1\s*\)""")
@@ -303,22 +373,31 @@ class TestFrontend(AioHTTPTestCase):
         mounted = {key for _, key in VIEW_MOUNT.findall(views)}
         self.assertEqual(GTNH_VIEWS - mounted, set())
 
-        node = shutil.which("node")
         for path, source in ((APP_JS, app), (VIEWS_JS, views)):
             with self.subTest(path=path):
                 # Only the theme preference should use localStorage.
                 self.assertNotRegex(THEME_STORAGE.sub("", source), r"\blocalStorage\b")
-                if node:
+
+        node = shutil.which("node")
+        if node:
+            js_files = [
+                STATIC_DIR / "i18n.js",
+                STATIC_DIR / "app.js",
+                STATIC_DIR / "gtnh_views.js",
+                STATIC_DIR / "sw.js",
+                *sorted((STATIC_DIR / "js").rglob("*.mjs")),
+            ]
+            for file_path in js_files:
+                with self.subTest(file=str(file_path.relative_to(STATIC_DIR))):
                     checked = subprocess.run(
-                        [node, "--check"], input=source, encoding="utf-8",
-                        capture_output=True, check=False, timeout=10,
+                        [node, "--check", str(file_path)],
+                        encoding="utf-8", capture_output=True, check=False, timeout=10,
                     )
                     self.assertEqual(checked.returncode, 0, checked.stderr)
 
     async def test_script_id_lookups_match_index_markup(self):
         index = IndexMarkup(await self._get_text("/"))
-        for path in (APP_JS, VIEWS_JS):
-            source = await self._get_text(path)
+        for path, source in ((APP_JS, await self._get_app_bundle()), (VIEWS_JS, await self._get_views_bundle())):
             referenced = {
                 element_id
                 for argument in ID_LOOKUP.findall(source)
@@ -329,8 +408,8 @@ class TestFrontend(AioHTTPTestCase):
             self.assertEqual(referenced - index.ids, set(), f"{path} refers to missing IDs")
 
     async def test_frontend_ws_and_api_contracts(self):
-        app = await self._get_text(APP_JS)
-        views = await self._get_text(VIEWS_JS)
+        app = await self._get_app_bundle()
+        views = await self._get_views_bundle()
         self.assertIn("action: 'switch_instance'", app)
         self.assertIn("target_instance: activeId", app)
         self.assertIn("server_host: host", app)
@@ -352,12 +431,12 @@ class TestFrontend(AioHTTPTestCase):
         self.assertEqual(views.count('data-part="player-pos"'), 1)
         self.assertEqual(views.count("view.parts['player-pos']"), 2)
         self.assertIn('data-part="player-pos"', views.split("const vendingShell = `", 1)[1].split("`;", 1)[0])
-        css = await self._get_text(CSS)
+        css = await self._get_css_bundle()
         self.assertNotIn("mc-player-preview", css)
         self.assertIn(".mc-slot.is-drag-over", css)
 
     async def test_gtnh_snapshots_and_lazy_tab_refresh(self):
-        views = await self._get_text(VIEWS_JS)
+        views = await self._get_views_bundle()
         dragstart = self._function(views, "setupInventory").split("node.addEventListener('dragenter'", 1)[0]
         self.assertIn("snapshot(view).cursor", dragstart)
         self.assertIn("snapshot(view).cursor", self._function(views, "selectSlot"))
@@ -366,17 +445,17 @@ class TestFrontend(AioHTTPTestCase):
         dispatch = self._function(views, "handleWsEvent")
         inventory, summaries = dispatch.split("Object.assign(view.live, data);", 1)
         self.assertIn("if (type === 'inventory')", inventory)
-        self.assertRegex(inventory, r"if \(tab === view.key\) render\(view\);\s+return;")
+        self.assertRegex(inventory, r"if \((?:gtnhState\.)?tab === view.key\) render\(view\);\s+return;")
         self.assertNotRegex(inventory, r"\b(?:load|scheduleRefresh)\(")
         for update in (inventory, summaries):
             self.assertIn("syncBadges(view)", update)
             self.assertIn("publishBadges()", update)
         self.assertRegex(
             summaries,
-            r"(?s)if \(tab === view.key\).*scheduleRefresh\(view\);\s*\} else \{\s*view.dirty = true;",
+            r"(?s)if \((?:gtnhState\.)?tab === view.key\).*scheduleRefresh\(view\);\s*\} else \{\s*view.dirty = true;",
         )
         self.assertRegex(self._function(views, "onTabChanged"), r"if \(view.dirty\b[^\n]+load\(view\)")
-        self.assertRegex(self._function(views, "load"), r"if \([^\n]*tab !== view.key[^\n]*\) return;")
+        self.assertRegex(self._function(views, "load"), r"if \([^\n]*(?:gtnhState\.)?tab !== view.key[^\n]*\) return;")
         instance_changed = self._function(views, "onInstanceChanged")
         for reset in ("view.generation += 1", "pending: null", "search.value = ''", "only.checked = false",
                       "clearDragState(inventory)"):
@@ -395,9 +474,9 @@ class TestFrontend(AioHTTPTestCase):
         self.assertEqual(ids[ids.index("tab-badge-quests") + 1], "tab-quests-2d")
         self.assertEqual(ids[ids.index("view-quests") + 1], "view-quests-2d")
 
-        app = await self._get_text(APP_JS)
-        views = await self._get_text(VIEWS_JS)
-        css = await self._get_text(CSS)
+        app = await self._get_app_bundle()
+        views = await self._get_views_bundle()
+        css = await self._get_css_bundle()
         self.assertRegex(app, r"\bconst tabs = \[[^\]]*'quests', 'quests-2d'")
         for key in ("quests", "quests-2d"):
             self.assertIn(f"text('tab-badge-{key}'", self._function(app, "updateTabBadges"))
@@ -425,7 +504,7 @@ class TestFrontend(AioHTTPTestCase):
         node = shutil.which("node")
         if node is None:
             self.skipTest("Node.js is required to exercise quest pagination")
-        views = await self._get_text(VIEWS_JS)
+        views = await self._get_views_bundle()
         page_size = re.search(r"\bconst PAGE_SIZE = \d+;", views)[0]
         methods = {
             "query": "view", "lastPageOf": "total", "turnPage": "view, direction",
@@ -483,12 +562,12 @@ class TestFrontend(AioHTTPTestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
 
     async def test_quest_claim_and_drop_contract(self):
-        views = await self._get_text(VIEWS_JS)
+        views = await self._get_views_bundle()
         i18n = await self._get_text(I18N_JS)
         claim = self._function(views, "claim")
         self.assertIn("{ quest_id: quest.id } : { chapter_id: view.chapter || null }", claim)
         self.assertIn("quest ? '/claim' : '/claim-all'", claim)
-        self.assertIn("force: false, use_preset: true", claim)
+        self.assertRegex(claim, r"force:\s*false,\s*use_preset:\s*true")
         self.assertIn("force_choice: boundPresetId ? false : view.parts['auto-choice'].checked", claim)
         self.assertIn("!quest && { preset_only: Boolean(boundPresetId && view.parts['preset-only']?.checked) }", claim)
         self.assertIn("drop_after_claim: dropAfterClaim", claim)
@@ -504,9 +583,9 @@ class TestFrontend(AioHTTPTestCase):
     async def test_quest_choice_presets_ui_contracts(self):
         html = await self._get_text("/")
         index = IndexMarkup(html)
-        views = await self._get_text(VIEWS_JS)
-        app = await self._get_text(APP_JS)
-        css = await self._get_text(CSS)
+        views = await self._get_views_bundle()
+        app = await self._get_app_bundle()
+        css = await self._get_css_bundle()
         i18n = await self._get_text(I18N_JS)
         alerts, modal, tooltip = ('id="alerts-modal"', 'id="quest-presets-modal"', 'id="mc-tooltip"')
         self.assertLess(html.index(alerts), html.index(modal))
@@ -566,7 +645,7 @@ class TestFrontend(AioHTTPTestCase):
             self.assertIn(f'data-part="{part}"', bar)
         self.assertIn('data-action="manage-presets"', bar)
         self.assertIn("renderQuestPresetBar(view)", self._function(views, "renderQuestSummary"))
-        self.assertIn("views?.handleEscape?.()", app)
+        self.assertIn("appState.views?.handleEscape?.()", app)
         self.assertIn("closePresetEditor(false)", self._function(views, "onInstanceChanged"))
         self.assertIn("app.applyDom?.(editor.root)", self._function(views, "onLangChanged"))
         self.assertIn("attachItemTooltips(controls.root)", self._function(views, "setupPresetEditor"))
@@ -635,6 +714,18 @@ class TestFrontend(AioHTTPTestCase):
             const writes = [];
             const write = (view, path, body, message, options) => writes.push({ path, body, message, options });
             const questBinding = { id: 'starter' };
+            const editor = { selected: 'starter', openPopover: { id: 'partial' } };
+            const requests = [];
+            const original = { name: 'a'.repeat(56) + '🌟 Extra', unmatched_policy: 'rule',
+                rules: ['copper'], entries: { foo: { selection: 0 } } };
+            const app = {
+                apiFetch: async (url, options) => {
+                    requests.push({ url, options });
+                    return { preset: options ? { id: 'copy', ...options.body } : original };
+                },
+                showToast() {},
+            };
+            const gtnhState = { questBinding, editor, app };
             let listRefreshes = 0;
             let previewRefreshes = 0;
             const loadPresetList = () => listRefreshes++;
@@ -703,7 +794,6 @@ class TestFrontend(AioHTTPTestCase):
             assert.equal(unbound.state, 'unbound');
             const conflict = node(reward('exact', 0), reward('conflict'));
             assert.equal(conflict.state, 'conflict');
-            const editor = { selected: 'starter', openPopover: { id: 'partial' } };
             const map = { canvas: { nodes: new Map([
                 ['landmark', { choice: null }], ['unbound', { choice: unbound }],
                 ['partial', { choice: partial }], ['bound', { choice: bound }],
@@ -727,16 +817,6 @@ class TestFrontend(AioHTTPTestCase):
 
             const PRESET_API = '/api/quest-choice-presets';
             const presetUrl = (id) => PRESET_API + '/' + id;
-            const original = { name: 'a'.repeat(56) + '🌟 Extra', unmatched_policy: 'rule',
-                rules: ['copper'], entries: { foo: { selection: 0 } } };
-            const requests = [];
-            const app = {
-                apiFetch: async (url, options) => {
-                    requests.push({ url, options });
-                    return { preset: options ? { id: 'copy', ...options.body } : original };
-                },
-                showToast() {},
-            };
             let action;
             const runPresetAction = (cb) => { action = cb(() => true, () => true); };
             const rememberPreset = () => {};
@@ -762,9 +842,9 @@ class TestFrontend(AioHTTPTestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
 
     async def test_vending_drop_and_auto_buy_contracts(self):
-        views = await self._get_text(VIEWS_JS)
+        views = await self._get_views_bundle()
         i18n = await self._get_text(I18N_JS)
-        css = await self._get_text(CSS)
+        css = await self._get_css_bundle()
         self.assertIn('class="mc-subpanel mc-autobuy-panel"', views)
         self.assertIn('class="mc-subpanel mc-vm-hud"', views)
         self.assertIn('class="mc-vm-subtabs"', views)
@@ -784,12 +864,12 @@ class TestFrontend(AioHTTPTestCase):
         self.assertIn('data-action="drop-output" data-write data-i18n="vm.output_drop"', views)
         self.assertIn("'drop-output': (view) => void write(view, '/drop'", views)
         buy = self._function(views, "buyTrade")
-        self.assertIn("write(view, '/buy'", buy)
+        self.assertRegex(buy, r"write\(\s*view,\s*'/buy'")
         self.assertIn("drop_output: dropOutput", buy)
         self.assertIn("auto_collect: !dropOutput", buy)
         self.assertIn("'buy-drop': (view, card) => buyTrade(view, card, true)", views)
-        self.assertIn("write(view, '/auto-buy'", self._function(views, "saveAutoBuy"))
-        self.assertIn("write(view, '/auto-buy/run'", self._function(views, "runAutoBuy"))
+        self.assertRegex(self._function(views, "saveAutoBuy"), r"write\(\s*view,\s*'/auto-buy'")
+        self.assertRegex(self._function(views, "runAutoBuy"), r"write\(\s*view,\s*'/auto-buy/run'")
         self.assertIn("targets", self._function(views, "changeAutoTargets"))
         self.assertIn("data.auto_buy?.next_check_at", self._function(views, "renderVendingClock"))
         setup = self._function(views, "setupAutoBuy")
@@ -848,8 +928,8 @@ class TestFrontend(AioHTTPTestCase):
 
     async def test_edit_instance_modal_and_patch_contracts(self):
         html = await self._get_text("/")
-        app = await self._get_text(APP_JS)
-        css = await self._get_text(CSS)
+        app = await self._get_app_bundle()
+        css = await self._get_css_bundle()
         index = IndexMarkup(html)
         for element_id in (
             "edit-instance-modal", "edit-instance-form", "edit-inst-name", "edit-inst-host",
@@ -875,7 +955,7 @@ class TestFrontend(AioHTTPTestCase):
         html = await self._get_text("/")
         index = IndexMarkup(html)
         self.assertIn("<title>MCC-web", html)
-        self.assertIn('<link rel="icon" type="image/svg+xml" href="/static/logo.svg">', html)
+        self.assertRegex(html, r'<link rel="icon" type="image/svg\+xml" href="/static/logo\.svg(?:\?v=[0-9a-f]+)?">')
         for element_id in (
             "btn-brand-about",
             "btn-open-about",
@@ -890,7 +970,7 @@ class TestFrontend(AioHTTPTestCase):
         self.assertIn("https://github.com/CaeliaEve/NeoNEI-Exporter", html)
         self.assertIn("https://github.com/MCCTeam/Minecraft-Console-Client", html)
 
-        app = await self._get_text(APP_JS)
+        app = await self._get_app_bundle()
         for token in (
             "openAbout",
             "closeAbout",
@@ -904,7 +984,7 @@ class TestFrontend(AioHTTPTestCase):
                 self.assertIn(token, app)
         self.assertNotIn("次提交", app)
 
-        css = await self._get_text(CSS)
+        css = await self._get_css_bundle()
         for selector in (
             r"\.mc-sidebar-about\s*\{",
             r"\.mc-modal-about\s*\{",
@@ -919,8 +999,8 @@ class TestFrontend(AioHTTPTestCase):
 
     async def test_notifications_alerts_modal_contracts(self):
         html = await self._get_text("/")
-        app = await self._get_text(APP_JS)
-        css = await self._get_text(CSS)
+        app = await self._get_app_bundle()
+        css = await self._get_css_bundle()
         index = IndexMarkup(html)
         for element_id in (
             "btn-open-alerts", "drawer-btn-alerts", "alerts-modal", "alerts-network-badges",
@@ -963,42 +1043,44 @@ class TestFrontend(AioHTTPTestCase):
         html = await self._get_text("/")
         index = IndexMarkup(html)
         self.assertIn("checked", index.elements["add-inst-autostart"][1])
-        app = (await self._get_text(APP_JS)).replace(
-            "\n})();",
-            "\n  globalThis.msAuthTest = { updateAddFields, receiveAuthPrompt, maybeOpenMsAuthModal, verificationLink, setActive: (id) => { activeId = id; } };\n})();",
-        )
-        script = """
-            const assert = require('node:assert/strict');
+        roster_url = (STATIC_DIR / "js" / "app" / "roster.mjs").as_uri()
+        auth_url = (STATIC_DIR / "js" / "app" / "auth.mjs").as_uri()
+        format_url = (STATIC_DIR / "js" / "core" / "format.mjs").as_uri()
+        api_url = (STATIC_DIR / "js" / "core" / "api.mjs").as_uri()
+        script = f"""
+            import assert from 'node:assert/strict';
             const fields = new Map();
-            const wrapper = () => ({ classList: { toggle() {}, contains() { return false; } } });
-            const field = (id) => {
-                if (!fields.has(id)) {
+            const wrapper = () => ({{ classList: {{ toggle() {{}}, contains() {{ return false; }} }} }});
+            const field = (id) => {{
+                if (!fields.has(id)) {{
                     const classes = new Set(id.endsWith('-modal') || id.endsWith('-banner') ? ['hidden'] : []);
                     const parent = wrapper();
-                    fields.set(id, {
+                    fields.set(id, {{
                         hidden: classes.has('hidden'),
                         checked: false,
                         href: '',
                         focusCount: 0,
-                        classList: {
-                            toggle(name, force) {
+                        classList: {{
+                            toggle(name, force) {{
                                 const on = force === undefined ? !classes.has(name) : Boolean(force);
                                 if (on) classes.add(name); else classes.delete(name);
                                 return on;
-                            },
-                            contains(name) { return classes.has(name); },
-                        },
+                            }},
+                            contains(name) {{ return classes.has(name); }},
+                        }},
                         closest: () => parent,
-                        focus() { this.focusCount += 1; },
+                        focus() {{ this.focusCount += 1; }},
                         querySelectorAll: () => [],
-                    });
-                }
+                    }});
+                }}
                 return fields.get(id);
-            };
-            const document = { readyState: 'loading', addEventListener() {}, getElementById: field };
-            const window = {};
-        """ + app + """
-            const { updateAddFields, receiveAuthPrompt, maybeOpenMsAuthModal, verificationLink, setActive } = globalThis.msAuthTest;
+            }};
+            globalThis.document = {{ readyState: 'loading', addEventListener() {{}}, getElementById: field }};
+            globalThis.window = {{}};
+            const {{ updateAddFields }} = await import({json.dumps(roster_url)});
+            const {{ receiveAuthPrompt, maybeOpenMsAuthModal }} = await import({json.dumps(auth_url)});
+            const {{ verificationLink }} = await import({json.dumps(format_url)});
+            const {{ appState }} = await import({json.dumps(api_url)});
             assert.equal(verificationLink('https://www.microsoft.com/link', 'ABCD1234'), 'https://www.microsoft.com/link?otc=ABCD1234');
             assert.equal(verificationLink('https://evil.example/phish', 'ABCD1234'), 'https://www.microsoft.com/link?otc=ABCD1234');
 
@@ -1009,8 +1091,8 @@ class TestFrontend(AioHTTPTestCase):
             updateAddFields();
             assert.equal(field('add-inst-autostart').checked, false);
 
-            setActive('ms_alt');
-            const payload = { type: 'microsoft_device_code', url: 'https://www.microsoft.com/link', code: 'MZ8HPATF' };
+            appState.activeId = 'ms_alt';
+            const payload = {{ type: 'microsoft_device_code', url: 'https://www.microsoft.com/link', code: 'MZ8HPATF' }};
             // First seen via loadInstances/receiveStatus (autoOpen = false): caches prompt without opening modal.
             receiveAuthPrompt('ms_alt', payload, false);
             assert.equal(field('ms-auth-modal').hidden, true);
@@ -1028,21 +1110,24 @@ class TestFrontend(AioHTTPTestCase):
             assert.equal(field('ms-auth-modal').hidden, true);
             assert.equal(maybeOpenMsAuthModal('ms_alt'), false);
         """
-        result = subprocess.run([node, "-"], input=script, encoding="utf-8", capture_output=True, timeout=10)
+        result = subprocess.run(
+            [node, "--input-type=module", "-"], input=script, encoding="utf-8", capture_output=True, timeout=10,
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
 
     async def test_v05_telemetry_container_ops_alerts_and_pwa_contracts(self):
         html = await self._get_text("/")
-        app = await self._get_text(APP_JS)
-        views = await self._get_text(VIEWS_JS)
-        css = await self._get_text(CSS)
+        app = await self._get_app_bundle()
+        views = await self._get_views_bundle()
+        css = await self._get_css_bundle()
         i18n = await self._get_text(I18N_JS)
         index = IndexMarkup(html)
 
         # PWA manifest & theme-color + silent SW registration
-        self.assertIn('<link rel="manifest" href="/static/manifest.json">', html)
+        self.assertRegex(html, r'<link rel="manifest" href="/static/manifest\.json(?:\?v=[0-9a-f]+)?">')
         self.assertIn('<meta name="theme-color" content="#11131a">', html)
-        self.assertIn("navigator.serviceWorker.register('/static/sw.js')", app)
+        self.assertIn("/static/sw.js", app)
+        self.assertRegex(app, r"navigator\.serviceWorker\.register\((?:'/static/sw\.js'|swUrl)\)")
 
         # Survival Telemetry Bar & Low-HP Safety Guard
         for element_id in (
@@ -1113,9 +1198,9 @@ class TestFrontend(AioHTTPTestCase):
 
     async def test_v06_ping_radar_waypoints_packet_tap_and_repeatable_quests(self):
         html = await self._get_text("/")
-        app = await self._get_text(APP_JS)
-        views = await self._get_text(VIEWS_JS)
-        css = await self._get_text(CSS)
+        app = await self._get_app_bundle()
+        views = await self._get_views_bundle()
+        css = await self._get_css_bundle()
         i18n = await self._get_text(I18N_JS)
         index = IndexMarkup(html)
 

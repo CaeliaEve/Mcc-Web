@@ -749,92 +749,108 @@ class TestWebSocketV06Optimizations(AioHTTPTestCase):
         node = shutil.which("node")
         if node is None:
             self.skipTest("Node.js is required to test app.js incremental WS log sync")
-        app_js = Path("mcc_web/static/app.js").read_text(encoding="utf-8").replace(
-            "\n})();",
-            "\n  globalThis.wsSyncTest = { connectSocket, closeSocket, selectInstance, handleWsMessage, lastLogSeqByInstance, setState: (auth, list) => { authenticated = auth; for (const [k, v] of list) instances.set(k, v); } };\n})();",
-        )
-        script = """
-            const assert = require('node:assert/strict');
+        static_js = (Path(__file__).resolve().parents[1] / "mcc_web" / "static" / "js")
+        ws_url = (static_js / "core" / "ws.mjs").as_uri()
+        api_url = (static_js / "core" / "api.mjs").as_uri()
+        roster_url = (static_js / "app" / "roster.mjs").as_uri()
+        terminal_url = (static_js / "app" / "terminal.mjs").as_uri()
+        script = f"""
+            import assert from 'node:assert/strict';
             const elements = new Map();
             const flattenNodes = (nodes) => nodes.flatMap((n) => (n && n.tag === 'fragment' ? n.children : [n]));
-            const makeNode = (tag = 'div') => ({
+            const makeNode = (tag = 'div') => ({{
                 tag,
                 children: [],
                 textContent: '',
                 value: '',
                 scrollTop: 0,
                 scrollHeight: 100,
-                dataset: {},
-                style: {},
-                classList: { toggle() {}, contains() { return false; }, add() {}, remove() {} },
-                append(...nodes) { this.children.push(...flattenNodes(nodes)); },
-                replaceChildren(...nodes) { this.children = flattenNodes(nodes); },
-                get childElementCount() { return this.children.length; },
-                get firstElementChild() { return this.children[0] ?? null; },
-                get lastElementChild() { return this.children.at(-1) ?? null; },
-                remove() {},
-                reset() {},
-                setAttribute() {},
-                addEventListener() {},
-                querySelectorAll() { return []; },
-                closest() { return makeNode(); },
-            });
-            const field = (id) => {
+                dataset: {{}},
+                style: {{}},
+                classList: {{ toggle() {{}}, contains() {{ return false; }}, add() {{}}, remove() {{}} }},
+                append(...nodes) {{ this.children.push(...flattenNodes(nodes)); }},
+                replaceChildren(...nodes) {{ this.children = flattenNodes(nodes); }},
+                get childElementCount() {{ return this.children.length; }},
+                get firstElementChild() {{ return this.children[0] ?? null; }},
+                get lastElementChild() {{ return this.children.at(-1) ?? null; }},
+                remove() {{}},
+                reset() {{}},
+                setAttribute() {{}},
+                addEventListener() {{}},
+                querySelectorAll() {{ return []; }},
+                closest() {{ return makeNode(); }},
+            }});
+            const field = (id) => {{
                 if (!elements.has(id)) elements.set(id, makeNode(id));
                 return elements.get(id);
-            };
+            }};
             const sockets = [];
-            class MockWebSocket {
+            class MockWebSocket {{
                 static CONNECTING = 0;
                 static OPEN = 1;
                 static CLOSED = 3;
-                constructor(url) {
+                constructor(url) {{
                     this.url = String(url);
                     this.readyState = MockWebSocket.CONNECTING;
                     this.sent = [];
-                    this.listeners = {};
+                    this.listeners = {{}};
                     sockets.push(this);
-                }
-                addEventListener(type, cb) {
+                }}
+                addEventListener(type, cb) {{
                     (this.listeners[type] ||= []).push(cb);
-                }
-                send(payload) { this.sent.push(JSON.parse(payload)); }
-                close() { this.readyState = MockWebSocket.CLOSED; }
-                emit(type, ev) {
+                }}
+                send(payload) {{ this.sent.push(JSON.parse(payload)); }}
+                close() {{ this.readyState = MockWebSocket.CLOSED; }}
+                emit(type, ev) {{
                     for (const cb of this.listeners[type] || []) cb(ev);
-                }
-            }
+                }}
+            }}
             globalThis.WebSocket = MockWebSocket;
-            globalThis.document = {
+            globalThis.document = {{
                 readyState: 'loading',
-                addEventListener() {},
+                addEventListener() {{}},
                 getElementById: field,
                 createElement: makeNode,
                 createElementNS: (_ns, tag) => makeNode(tag),
                 createDocumentFragment: () => makeNode('fragment'),
-                createTextNode: (t) => ({ textContent: String(t) }),
-            };
-            globalThis.window = {
-                location: { href: 'http://localhost:8080/' },
+                createTextNode: (t) => ({{ textContent: String(t) }}),
+            }};
+            globalThis.window = {{
+                location: {{ href: 'http://localhost:8080/' }},
                 setTimeout: () => 1,
-                clearTimeout() {},
-            };
-            globalThis.fetch = async () => ({ ok: true, status: 200, text: async () => '{}' });
-        """ + app_js + """
-            const { connectSocket, closeSocket, selectInstance, handleWsMessage, lastLogSeqByInstance, setState } = globalThis.wsSyncTest;
-            setState(true, [
-                ['default', { id: 'default', name: 'Default', mode: 'afk' }],
-                ['alt', { id: 'alt', name: 'Alt', mode: 'afk' }],
-            ]);
+                clearTimeout() {{}},
+            }};
+            globalThis.fetch = async () => ({{ ok: true, status: 200, text: async () => '{{}}' }});
+
+            const {{
+                connectSocket, closeSocket, configureWsHandlers, handleWsMessage, lastLogSeqByInstance,
+            }} = await import({json.dumps(ws_url)});
+            const {{ appState, instances }} = await import({json.dumps(api_url)});
+            const {{ selectInstance }} = await import({json.dumps(roster_url)});
+            const {{
+                appendLogs, clearConsole, logEntriesByInstance, recordInstanceLogs,
+            }} = await import({json.dumps(terminal_url)});
+            configureWsHandlers({{
+                clearConsole,
+                appendLogs,
+                recordInstanceLogs,
+                getCachedLogs: (id) => logEntriesByInstance.get(id),
+                deleteCachedLogs: (id) => logEntriesByInstance.delete(id),
+            }});
+
+            appState.authenticated = true;
+            instances.set('default', {{ id: 'default', name: 'Default', mode: 'afk' }});
+            instances.set('alt', {{ id: 'alt', name: 'Alt', mode: 'afk' }});
+
             selectInstance('default');
             connectSocket();
             assert.equal(sockets.length, 1);
             assert.equal(sockets[0].url, 'ws://localhost:8080/ws?instance=default');
             sockets[0].readyState = MockWebSocket.OPEN;
-            sockets[0].emit('open', {});
+            sockets[0].emit('open', {{}});
 
-            handleWsMessage({ type: 'log', instance: 'default', data: { seq: 1, time: '12:00:01', text: 'one' } });
-            handleWsMessage({ type: 'log', instance: 'default', data: { seq: 2, time: '12:00:02', text: 'two' } });
+            handleWsMessage({{ type: 'log', instance: 'default', data: {{ seq: 1, time: '12:00:01', text: 'one' }} }});
+            handleWsMessage({{ type: 'log', instance: 'default', data: {{ seq: 2, time: '12:00:02', text: 'two' }} }});
             assert.equal(lastLogSeqByInstance.get('default'), 2);
             assert.equal(field('console-box').childElementCount, 2);
 
@@ -844,37 +860,37 @@ class TestWebSocketV06Optimizations(AioHTTPTestCase):
             assert.equal(sockets.length, 2);
             assert.equal(sockets[1].url, 'ws://localhost:8080/ws?instance=default&since_seq=2');
             sockets[1].readyState = MockWebSocket.OPEN;
-            sockets[1].emit('open', {});
+            sockets[1].emit('open', {{}});
             assert.equal(field('console-box').childElementCount, 2);
 
-            handleWsMessage({ type: 'log_sync', instance: 'default', latest_seq: 3, truncated: false });
-            handleWsMessage({ type: 'log', instance: 'default', data: { seq: 3, time: '12:00:03', text: 'three' } });
+            handleWsMessage({{ type: 'log_sync', instance: 'default', latest_seq: 3, truncated: false }});
+            handleWsMessage({{ type: 'log', instance: 'default', data: {{ seq: 3, time: '12:00:03', text: 'three' }} }});
             assert.equal(lastLogSeqByInstance.get('default'), 3);
             assert.equal(field('console-box').childElementCount, 3);
 
             // Switch to alt (unseen -> no since_seq), then back to default (seen -> since_seq: 3)
             selectInstance('alt');
-            assert.deepEqual(sockets[1].sent.at(-1), {
+            assert.deepEqual(sockets[1].sent.at(-1), {{
                 action: 'switch_instance',
                 target_instance: 'alt',
                 instance: 'alt',
-            });
+            }});
             selectInstance('default');
-            assert.deepEqual(sockets[1].sent.at(-1), {
+            assert.deepEqual(sockets[1].sent.at(-1), {{
                 action: 'switch_instance',
                 target_instance: 'default',
                 instance: 'default',
                 since_seq: 3,
-            });
+            }});
 
             // Receive truncated=true log_sync -> clears old 3 lines and renders fresh window
-            handleWsMessage({ type: 'log_sync', instance: 'default', latest_seq: 305, truncated: true });
+            handleWsMessage({{ type: 'log_sync', instance: 'default', latest_seq: 305, truncated: true }});
             assert.equal(field('console-box').childElementCount, 0);
-            handleWsMessage({ type: 'log', instance: 'default', data: { seq: 305, time: '12:05:00', text: 'fresh' } });
+            handleWsMessage({{ type: 'log', instance: 'default', data: {{ seq: 305, time: '12:05:00', text: 'fresh' }} }});
             assert.equal(field('console-box').childElementCount, 1);
             assert.equal(lastLogSeqByInstance.get('default'), 305);
         """
         proc = subprocess.run(
-            [node, "-"], input=script, text=True, encoding="utf-8", capture_output=True, timeout=10
+            [node, "--input-type=module", "-"], input=script, text=True, encoding="utf-8", capture_output=True, timeout=10
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)

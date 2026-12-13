@@ -651,8 +651,19 @@ class TestWebServer(AioHTTPTestCase):
             async with self.client.get("/") as resp:
                 self.assertEqual(resp.status, 200)
                 self.assertEqual(resp.content_type, "text/html")
-                self.assertIn("no-store", resp.headers.get("Cache-Control", ""))
+                self.assertEqual(resp.headers.get("Cache-Control"), "no-cache")
                 self.assertEqual(await resp.text(), test_html)
+
+            versioned_html = (
+                "<!DOCTYPE html><html><head><title>Test</title>"
+                '<link rel="stylesheet" href="/static/mc-theme.css"></head><body></body></html>'
+            )
+            (static_dir / "index.html").write_text(versioned_html, encoding="utf-8")
+            async with self.client.get("/") as resp:
+                body = await resp.text()
+                self.assertEqual(resp.headers.get("Cache-Control"), "no-cache")
+                self.assertRegex(body, r'<meta name="mcc-asset-v" content="[0-9a-f]{8}">')
+                self.assertRegex(body, r'href="/static/mc-theme\.css\?v=[0-9a-f]{8}"')
 
     async def test_healthz_endpoint_is_unauthenticated_and_minimal(self):
         async with self.client.get("/healthz") as resp:

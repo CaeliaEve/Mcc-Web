@@ -1,0 +1,120 @@
+/* Layer: tokens - Color palettes and design tokens for dark & classic themes. */
+
+/* Minecraft panel theme: palette, GUI primitives, then workspace views. */
+
+:root,
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --font-pixel: 'Fusion Pixel 12px', 'Unifont', 'Cascadia Mono', 'JetBrains Mono', 'Consolas', 'Microsoft YaHei', 'PingFang SC', monospace;
+  --font-mono: 'JetBrains Mono', 'Cascadia Mono', 'Consolas', 'Courier New', monospace;
+
+  --mc-page: #121418;
+  --mc-panel: #22252d;
+  --mc-card: #1b1e25;
+  --mc-well: #121419;
+  --mc-console: #0c0e12;
+  --mc-edge: #090a0d;
+  --mc-light: #3c4250;
+  --mc-shadow: #101217;
+  --mc-bevel-size: 2px;
+
+  --mc-text: #eceff4;
+  --mc-text-secondary: #a6b0c3;
+  --mc-text-muted: #6d778c;
+  --mc-well-text: var(--mc-text);
+  --mc-well-hint: #9ba5b8;
+  --mc-console-text: #eceff4;
+  --mc-console-time: #9ca8ba;
+  --mc-title-shadow: 2px 2px 0 rgba(0, 0, 0, 0.7);
+
+  --mc-slot: #161920;
+  --mc-slot-shadow: #0a0c10;
+  --mc-slot-light: #383e4b;
+  --mc-slot-hover: rgba(255, 255, 255, 0.14);
+  --mc-gold: #f5c542;
+  --mc-emerald: #55ff55;
+  --mc-diamond: #55ffff;
+  --mc-redstone: #ff5555;
+  --mc-focus: #f5c542;
+
+  --mc-button: #323846;
+  --mc-button-light: #4e5669;
+  --mc-button-shadow: #181b22;
+  --mc-button-hover: #3d4557;
+  --mc-button-hover-light: #4e5669;
+  --mc-button-hover-shadow: #181b22;
+  --mc-button-text: #eceff4;
+  --mc-button-hover-text: #ffffff;
+  --mc-button-text-shadow: none;
+  --mc-accent-text-shadow: 2px 2px 0 rgba(0, 0, 0, 0.7);
+  --mc-primary: #2d7a36;
+  --mc-primary-light: #4ec45b;
+  --mc-primary-shadow: #18471e;
+  --mc-gold-button: #a67418;
+  --mc-gold-light: #e0a832;
+  --mc-gold-shadow: #5e3f08;
+  --mc-danger: #9c2b2b;
+  --mc-danger-light: #d94c4c;
+  --mc-danger-shadow: #591414;
+  --mc-diamond-button: #1e6f87;
+  --mc-diamond-light: #4cc9e8;
+  --mc-diamond-shadow: #0f3e4d;
+
+  --mc-tab-hover: #323846;
+  --mc-gold-ink: #ffd56b;
+  --mc-green-ink: #91ed93;
+  --mc-blue-ink: #89e4f4;
+  --mc-notice: #30250e;
+  --mc-scroll-thumb: #596174;
+}
+
+html[data-theme="classic"] {
+  color-scheme: light;
+  --mc-page: #383838;
+  --mc-panel: #c6c6c6;
+  --mc-card: #b8b8b8;
+  --mc-well: #8b8b8b;
+  --mc-console: #111114;
+  --mc-edge: #000000;
+  --mc-light: #ffffff;
+  --mc-shadow: #555555;
+  --mc-bevel-size: 3px;
+
+  --mc-text: #202020;
+  --mc-text-secondary: #404040;
+  --mc-text-muted: #5a5a5a;
+  --mc-well-text: #101010;
+  --mc-well-hint: #252525;
+  --mc-console-text: #f0f0f0;
+  --mc-console-time: #aaaaaa;
+  --mc-title-shadow: none;
+
+  --mc-slot: #8b8b8b;
+  --mc-slot-shadow: #373737;
+  --mc-slot-light: #ffffff;
+  --mc-slot-hover: rgba(255, 255, 255, 0.35);
+  --mc-focus: #8a5000;
+  --mc-redstone: #ad3030;
+
+  --mc-button: #9e9e9e;
+  --mc-button-light: #d8d8d8;
+  --mc-button-shadow: #545454;
+  --mc-button-hover: #7e88bf;
+  --mc-button-hover-light: #adb8f2;
+  --mc-button-hover-shadow: #495078;
+  --mc-button-text: #ffffff;
+  --mc-button-hover-text: #ffffa0;
+  --mc-button-text-shadow: 2px 2px 0 #3f3f3f;
+  --mc-accent-text-shadow: 2px 2px 0 #3f3f3f;
+  --mc-primary: #3b8c3e;
+  --mc-gold-button: #b8841c;
+  --mc-danger: #ad3030;
+  --mc-diamond-button: #2a7d96;
+
+  --mc-tab-hover: #7f8eb8;
+  --mc-gold-ink: #593600;
+  --mc-green-ink: #154819;
+  --mc-blue-ink: #10445a;
+  --mc-notice: #e4cf94;
+  --mc-scroll-thumb: #646464;
+}

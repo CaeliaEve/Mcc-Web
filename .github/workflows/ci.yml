@@ -45,7 +45,9 @@ jobs:
           pip install -e ".[dev,deploy]"
 
       - name: Check frontend JavaScript syntax
-        run: node --check mcc_web/static/i18n.js mcc_web/static/app.js mcc_web/static/gtnh_views.js mcc_web/static/sw.js
+        run: |
+          node --check mcc_web/static/i18n.js mcc_web/static/app.js mcc_web/static/gtnh_views.js mcc_web/static/sw.js
+          find mcc_web/static/js -name '*.mjs' -print0 | xargs -0 -n1 node --check
 
       - name: Run pytest
         run: pytest

@@ -3,13 +3,111 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import mimetypes
 import os
+from pathlib import Path
 import re
+from typing import Any, Callable
 
 from aiohttp import web
+from aiohttp import web_fileresponse
 
 from ..backup import export_bundle, import_bundle
 from ..context import AppContext, bool_field
+
+# Ensure Windows and minimal environments serve ES Module `.mjs` files with JavaScript MIME type.
+mimetypes.add_type("text/javascript", ".mjs")
+_aiohttp_mime = getattr(web_fileresponse, "CONTENT_TYPES", None)
+if _aiohttp_mime is not None and callable(getattr(_aiohttp_mime, "add_type", None)):
+    _aiohttp_mime.add_type("text/javascript", ".mjs")
+
+_ASSET_HASH_CACHE: dict[str, tuple[Any, str]] = {}
+_INDEX_RENDER_CACHE: dict[str, tuple[int, int, str, str]] = {}
+
+_STATIC_ATTR_RE = re.compile(
+    r"""(\b(?:href|src)\s*=\s*)(['"])(/static/[^'"?#\s]+)(\?[^'"#]*)?(#[^'"]*)?\2""",
+    re.IGNORECASE,
+)
+_META_ASSET_V_RE = re.compile(
+    r"""<meta\b[^>]*\bname\s*=\s*(['"])mcc-asset-v\1[^>]*>""",
+    re.IGNORECASE,
+)
+_HEAD_CLOSE_RE = re.compile(r"(</head\s*>)", re.IGNORECASE)
+
+
+def _scan_static_tree(root: Path) -> tuple[tuple[tuple[str, int], ...], list[tuple[str, int, int, str]]]:
+    dir_mtimes: list[tuple[str, int]] = []
+    files: list[tuple[str, int, int, str]] = []
+
+    def _walk(current: Path, rel_prefix: str) -> None:
+        try:
+            dir_st = current.stat()
+            dir_mtimes.append((rel_prefix, dir_st.st_mtime_ns))
+            entries = sorted(os.scandir(current), key=lambda e: e.name)
+        except OSError:
+            return
+        for entry in entries:
+            rel = f"{rel_prefix}/{entry.name}" if rel_prefix else entry.name
+            try:
+                if entry.is_dir(follow_symlinks=False):
+                    _walk(Path(entry.path), rel)
+                elif entry.is_file(follow_symlinks=False):
+                    st = entry.stat(follow_symlinks=False)
+                    files.append((rel, st.st_mtime_ns, st.st_size, entry.path))
+            except OSError:
+                continue
+
+    _walk(root, "")
+    files.sort(key=lambda item: item[0])
+    return tuple(dir_mtimes), files
+
+
+def compute_static_asset_hash(static_dir: Path | str) -> str:
+    """Compute 8-hex-char SHA-256 fingerprint across all files in ``static_dir``."""
+    root = Path(static_dir)
+    if not root.is_dir():
+        return "00000000"
+    cache_key = os.path.abspath(str(root))
+    dir_mtimes, files = _scan_static_tree(root)
+    signature = (dir_mtimes, tuple((rel, mtime, size) for rel, mtime, size, _ in files))
+    cached = _ASSET_HASH_CACHE.get(cache_key)
+    if cached is not None and cached[0] == signature:
+        return cached[1]
+
+    hasher = hashlib.sha256()
+    for rel, _mtime, _size, full_path in files:
+        hasher.update(rel.encode("utf-8"))
+        hasher.update(b"\x00")
+        try:
+            hasher.update(Path(full_path).read_bytes())
+        except OSError:
+            continue
+        hasher.update(b"\x00")
+    digest = hasher.hexdigest()[:8]
+    _ASSET_HASH_CACHE[cache_key] = (signature, digest)
+    return digest
+
+
+def _inject_asset_version(raw_html: str, asset_hash: str) -> str:
+    def _replace_attr(match: re.Match[str]) -> str:
+        prefix, quote, path, query, fragment = match.groups()
+        if path == "/static/sw.js":
+            return match.group(0)
+        query_str = query or ""
+        if re.search(r"(?:^\?|&)v=", query_str):
+            return match.group(0)
+        sep = "&" if query_str else "?"
+        new_query = f"{query_str}{sep}v={asset_hash}"
+        return f"{prefix}{quote}{path}{new_query}{fragment or ''}{quote}"
+
+    updated = _STATIC_ATTR_RE.sub(_replace_attr, raw_html)
+    meta_tag = f'<meta name="mcc-asset-v" content="{asset_hash}">'
+    if _META_ASSET_V_RE.search(updated):
+        updated = _META_ASSET_V_RE.sub(meta_tag, updated, count=1)
+    elif _HEAD_CLOSE_RE.search(updated):
+        updated = _HEAD_CLOSE_RE.sub(rf"  {meta_tag}\n\1", updated, count=1)
+    return updated
 
 
 def register_routes(app: web.Application, ctx: AppContext) -> None:
@@ -26,9 +124,21 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
         static_dir = ctx.resolve_static_dir()
         index_file = os.path.join(static_dir, "index.html")
         if os.path.exists(index_file):
-            return web.FileResponse(
-                index_file,
-                headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+            asset_hash = compute_static_asset_hash(Path(static_dir))
+            abs_index = os.path.abspath(index_file)
+            st = os.stat(index_file)
+            cached = _INDEX_RENDER_CACHE.get(abs_index)
+            if cached is not None and cached[:3] == (st.st_mtime_ns, st.st_size, asset_hash):
+                rendered = cached[3]
+            else:
+                with open(index_file, "r", encoding="utf-8") as fh:
+                    raw_html = fh.read()
+                rendered = _inject_asset_version(raw_html, asset_hash)
+                _INDEX_RENDER_CACHE[abs_index] = (st.st_mtime_ns, st.st_size, asset_hash, rendered)
+            return web.Response(
+                text=rendered,
+                content_type="text/html",
+                headers={"Cache-Control": "no-cache"},
             )
         return web.Response(
             text=(
@@ -275,3 +385,27 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
             pass
     if os.path.exists(ctx.static_dir):
         app.router.add_static("/static/", ctx.static_dir)
+
+    @web.middleware
+    async def static_cache_middleware(
+        request: web.Request,
+        handler: Callable[[web.Request], Any],
+    ) -> web.StreamResponse:
+        response = await handler(request)
+        if not request.path.startswith("/static/"):
+            return response
+        if 200 <= response.status < 400 and request.path.lower().endswith(".mjs"):
+            ctype = (response.headers.get("Content-Type") or "").lower()
+            if "javascript" not in ctype:
+                response.headers["Content-Type"] = "text/javascript; charset=utf-8"
+        if request.path == "/static/sw.js" or response.status >= 400:
+            response.headers["Cache-Control"] = "no-cache"
+            return response
+        req_v = request.query.get("v", "")
+        if req_v and req_v == compute_static_asset_hash(Path(ctx.resolve_static_dir())):
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        else:
+            response.headers["Cache-Control"] = "no-cache"
+        return response
+
+    app.middlewares.append(static_cache_middleware)

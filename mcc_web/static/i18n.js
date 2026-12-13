@@ -1963,7 +1963,7 @@
 
   if (typeof window !== 'undefined') {
     currentLang = loadInitialLang();
-    window.MccI18n = {
+    const i18nApi = {
       LANG_KEY,
       SUPPORTED,
       MESSAGES,
@@ -1977,5 +1977,7 @@
       applyDom,
       onChange,
     };
+    window.MccI18n = i18nApi;
+    window.MCC_I18N = i18nApi;
   }
 })();

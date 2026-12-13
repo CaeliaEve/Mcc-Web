@@ -1000,7 +1000,7 @@ const cases = [
   ['POST', 'https://panel.example/api/backup/export', false],
   ['GET', 'https://panel.example/ws?instance=default', false],
   ['GET', 'https://panel.example/healthz', false],
-  ['GET', 'https://panel.example/', false],
+  ['GET', 'https://panel.example/', true],
   ['POST', 'https://panel.example/static/app.js', false],
   ['GET', 'https://evil.example/static/app.js', false],
 ];
