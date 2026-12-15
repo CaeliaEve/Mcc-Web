@@ -182,6 +182,7 @@ function initSheetSwipeDismiss() {
     'ops-modal': () => $('btn-close-ops')?.click(),
     'waypoints-modal': () => $('btn-close-waypoints')?.click(),
     'packet-tap-modal': () => $('btn-close-packet-tap')?.click(),
+    'ftb-modal': () => $('btn-close-ftb')?.click(),
     'about-modal': () => $('btn-close-about')?.click(),
     'password-modal': () => $('btn-close-password')?.click(),
     'ms-auth-modal': () => $('btn-close-ms-auth')?.click(),

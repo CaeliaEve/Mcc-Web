@@ -17,6 +17,10 @@ import { loadTelemetry, receiveTelemetry, renderTelemetry, setAstroPopover, setN
 import { getAlertsState, renderAlertChannels, renderAlertInstances } from './alerts.mjs';
 import { closeWaypoints, isWaypointsOpen, loadWaypoints } from './waypoints.mjs';
 import { closePacketTap, isPacketTapOpen, loadPacketTap } from './packet_tap.mjs';
+import {
+  closeFtbModal, ftbStates, isFtbModalOpen, receiveFtbStats,
+  renderFtbIndicators, resetFtbModalForInstance,
+} from './ftb.mjs';
 import { renderMobileNav } from './mobile.mjs';
 
 export const pingStates = new Map();
@@ -172,6 +176,7 @@ export function renderActive() {
     text('drawer-active-summary', '—');
   }
   renderUptime();
+  renderFtbIndicators();
   renderPinBadge();
   const busy = state !== 'offline';
   const writable = canWrite();
@@ -224,6 +229,7 @@ export function forgetInstance(id) {
   pins.delete(id);
   afkStates.delete(id);
   telemetryStates.delete(id);
+  ftbStates.delete(id);
   pingStates.delete(id);
   authPrompts.delete(id);
   lastLogSeqByInstance.delete(id);
@@ -250,6 +256,9 @@ export async function loadInstances(preferredId) {
     }
     if (asObject(record.telemetry ?? record.status?.telemetry)) {
       receiveTelemetry(id, record.telemetry ?? record.status?.telemetry, true);
+    }
+    if (asObject(record.ftb_stats ?? record.status?.ftb_stats)) {
+      receiveFtbStats(id, record.ftb_stats ?? record.status?.ftb_stats, true);
     }
   }
   for (const id of instances.keys()) {
@@ -305,6 +314,10 @@ export function selectInstance(id) {
     if (isPacketTapOpen()) {
       if (id == null) closePacketTap();
       else loadPacketTap();
+    }
+    if (isFtbModalOpen()) {
+      if (id == null) closeFtbModal();
+      else resetFtbModalForInstance();
     }
   }
   if (gtnhTabs.has(appState.activeTab) && getActiveInstance()?.mode !== 'gtnh_interactive') activateTab('terminal');
@@ -381,6 +394,10 @@ export function receiveStatus(id, update, autoOpenAuth = false) {
   if (asObject(telemetrySummary)) {
     receiveTelemetry(id, telemetrySummary, true);
   }
+  const ftbSummary = update.ftb_stats ?? update.status?.ftb_stats;
+  if (asObject(ftbSummary)) {
+    receiveFtbStats(id, ftbSummary, true);
+  }
   const priorState = statusOf(before)[0];
   const state = statusOf(after)[0];
   if (state === 'offline' && priorState !== 'offline') {
@@ -446,6 +463,9 @@ export function receiveFleetDigest(items) {
     }
     if (Object.keys(telemetryPatch).length) {
       receiveTelemetry(id, telemetryPatch, true);
+    }
+    if (asObject(item.ftb_stats)) {
+      receiveFtbStats(id, item.ftb_stats, true);
     }
     if (id === appState.activeId) activeDirty = true;
   }

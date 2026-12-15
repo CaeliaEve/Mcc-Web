@@ -522,6 +522,11 @@ class AppContext:
                 "online_count": telem.get("online_count", 0),
                 "nearby_player_count": telem.get("nearby_player_count", 0),
                 "astronomy": telem.get("astronomy"),
+                "ftb_stats": (
+                    pm.server_utilities.get_compact_summary()
+                    if getattr(pm, "server_utilities", None) is not None
+                    else None
+                ),
             })
         return items
 
@@ -720,6 +725,17 @@ class AppContext:
                 session.enqueue({"type": "log", "instance": inst_id, "data": item})
         if hasattr(pm, "afk"):
             session.enqueue({"type": "afk", "instance": inst_id, "data": pm.afk.get_status()})
+        su = getattr(pm, "server_utilities", None)
+        if su is not None and (
+            su.stats_synced_at is not None
+            or su.team_name is not None
+            or su.claimed_chunks is not None
+        ):
+            session.enqueue({
+                "type": "ftb_stats",
+                "instance": inst_id,
+                "data": su.get_stats_snapshot(),
+            })
         if callable(getattr(pm, "telemetry_snapshot", None)) and (
             getattr(pm, "in_game_status", "offline") == "online"
             or getattr(pm, "mode", "afk") == "gtnh_interactive"

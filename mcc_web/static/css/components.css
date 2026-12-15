@@ -1272,3 +1272,385 @@ html[data-theme="classic"] .mc-ptap-chan-chip.is-active {
   flex-wrap: wrap;
   gap: 5px;
 }
+
+/* FTB / ServerUtilities Read-Only Modal & Telemetry Pill */
+.mc-ftb-pill {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.mc-modal-ftb {
+  width: min(860px, 100%);
+  max-height: min(88dvh, 760px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mc-ftb-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow: auto;
+}
+
+.mc-ftb-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 8px;
+}
+
+.mc-ftb-toolbar-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.mc-ftb-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.mc-ftb-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px;
+  min-width: 0;
+}
+
+.mc-ftb-kpi-label {
+  color: var(--mc-text-secondary);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.mc-ftb-kpi-value {
+  font-family: var(--font-mono);
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+  color: var(--mc-text);
+  line-height: 1.2;
+}
+
+.mc-ftb-kpi.is-active-tone .mc-ftb-kpi-value {
+  color: #55ff55;
+}
+
+.mc-ftb-kpi.is-afk-tone .mc-ftb-kpi-value {
+  color: #f5c542;
+}
+
+html[data-theme="classic"] .mc-ftb-kpi.is-active-tone .mc-ftb-kpi-value {
+  color: #146a14;
+}
+
+html[data-theme="classic"] .mc-ftb-kpi.is-afk-tone .mc-ftb-kpi-value {
+  color: #8f5c00;
+}
+
+.mc-ftb-kpi-sub {
+  color: var(--mc-text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  min-height: 14px;
+}
+
+.mc-ftb-ratio-track {
+  display: block;
+  width: 100%;
+  height: 8px;
+  margin-top: 2px;
+  border: 1px solid var(--mc-edge);
+  background: #2f7d32;
+}
+
+.mc-ftb-ratio-fill {
+  display: block;
+  height: 100%;
+  width: 0%;
+  background: #f5c542;
+}
+
+.mc-ftb-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px 10px;
+  margin: 0;
+  padding: 10px;
+}
+
+.mc-ftb-meta-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 6px;
+  border-block-end: 1px solid var(--mc-edge);
+  font-size: 12px;
+}
+
+.mc-ftb-meta-item dt {
+  color: var(--mc-text-secondary);
+}
+
+.mc-ftb-meta-item dd {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  color: var(--mc-text);
+  text-align: end;
+}
+
+.mc-ftb-lb-select {
+  flex: 1 1 220px;
+  min-width: 160px;
+}
+
+.mc-ftb-lb-search {
+  flex: 1 1 160px;
+  min-width: 120px;
+}
+
+.mc-ftb-lb-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.mc-ftb-table-wrap {
+  max-height: 46vh;
+}
+
+.mc-ftb-table tbody tr.is-ftb-self {
+  background: rgba(85, 255, 85, 0.14);
+}
+
+.mc-ftb-table tbody tr.is-ftb-managed {
+  background: rgba(245, 197, 66, 0.14);
+}
+
+html[data-theme="classic"] .mc-ftb-table tbody tr.is-ftb-self {
+  background: rgba(35, 148, 35, 0.18);
+}
+
+html[data-theme="classic"] .mc-ftb-table tbody tr.is-ftb-managed {
+  background: rgba(204, 145, 0, 0.18);
+}
+
+.mc-ftb-rank,
+.mc-ftb-val {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.mc-ftb-team-title {
+  font-size: 15px;
+  color: var(--mc-text);
+}
+
+.mc-ftb-team-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 46vh;
+  overflow: auto;
+}
+
+.mc-ftb-team-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  padding: 7px 10px;
+  border: 1px solid var(--mc-edge);
+  background: var(--mc-card);
+  font-size: 13px;
+}
+
+.mc-ftb-team-member-info {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.mc-ftb-pan-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.mc-ftb-claims-layout {
+  display: grid;
+  grid-template-columns: auto minmax(200px, 1fr);
+  gap: 10px;
+  align-items: start;
+}
+
+.mc-ftb-claims-stage {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 8px;
+}
+
+.mc-ftb-compass {
+  color: var(--mc-text-secondary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.mc-ftb-claims-grid {
+  display: grid;
+  grid-template-columns: repeat(15, 22px);
+  grid-template-rows: repeat(15, 22px);
+  gap: 1px;
+  padding: 2px;
+  border: 2px solid var(--mc-edge);
+  background: var(--mc-edge);
+  image-rendering: pixelated;
+}
+
+.mc-ftb-cell {
+  position: relative;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  background: var(--mc-well);
+  cursor: pointer;
+}
+
+.mc-ftb-cell:hover,
+.mc-ftb-cell:focus-visible,
+.mc-ftb-cell.is-selected {
+  outline: 2px solid #ffffff;
+  outline-offset: -2px;
+  z-index: 2;
+}
+
+.mc-ftb-cell.is-claimed {
+  background: var(--su-team-color, #888888);
+  box-shadow: inset 1px 1px 0 rgba(255, 255, 255, 0.25), inset -1px -1px 0 rgba(0, 0, 0, 0.35);
+}
+
+.mc-ftb-cell.is-loaded::after {
+  position: absolute;
+  inset: 2px;
+  border: 2px solid #ffdf68;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.65);
+  pointer-events: none;
+  content: "";
+}
+
+.mc-ftb-cell.is-player::before {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 6px;
+  height: 6px;
+  border: 1px solid #000000;
+  background: #ffffff;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  z-index: 1;
+  content: "";
+}
+
+.mc-ftb-swatch {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 1px solid var(--mc-edge);
+  background: var(--su-team-color, #888888);
+  flex: none;
+}
+
+.is-su-blue { --su-team-color: #0094ff; }
+.is-su-cyan { --su-team-color: #00ddff; }
+.is-su-green { --su-team-color: #23d30c; }
+.is-su-yellow { --su-team-color: #ffcf00; }
+.is-su-orange { --su-team-color: #ff9300; }
+.is-su-red { --su-team-color: #ea492b; }
+.is-su-pink { --su-team-color: #e889b9; }
+.is-su-magenta { --su-team-color: #ff00bf; }
+.is-su-purple { --su-team-color: #b342ff; }
+.is-su-gray { --su-team-color: #c0c0c0; }
+
+.mc-ftb-claims-side {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.mc-ftb-claims-detail {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+}
+
+.mc-ftb-detail-head,
+.mc-ftb-detail-owner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.mc-ftb-legend-box {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+}
+
+.mc-ftb-claims-legend {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 200px;
+  overflow: auto;
+}
+
+.mc-ftb-legend-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.mc-ftb-legend-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mc-ftb-legend-counts {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--mc-text-secondary);
+  white-space: nowrap;
+}

@@ -52,6 +52,8 @@ export function setAuthenticated(signedIn, result) {
   $('drawer-btn-alerts').disabled = !admin;
   $('btn-open-ops').disabled = !signedIn;
   $('drawer-btn-ops').disabled = !signedIn;
+  $('btn-open-ftb').disabled = !signedIn;
+  $('drawer-btn-ftb').disabled = !signedIn;
   $('btn-open-waypoints').disabled = !signedIn;
   $('drawer-btn-waypoints').disabled = !signedIn;
   $('btn-open-packet-tap').disabled = !signedIn;

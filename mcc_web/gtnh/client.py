@@ -33,7 +33,7 @@ from .protocol import (
     PLAY_S2C_CUSTOM_PAYLOAD, PLAY_S2C_DESTROY_ENTITIES, PLAY_S2C_DISCONNECT, PLAY_S2C_ENTITY_TELEPORT,
     PLAY_S2C_HELD_ITEM_CHANGE, PLAY_S2C_JOIN_GAME, PLAY_S2C_KEEP_ALIVE, PLAY_S2C_OPEN_WINDOW,
     PLAY_S2C_PLAYER_LIST_ITEM, PLAY_S2C_PLAYER_POS_LOOK, PLAY_S2C_RESPAWN, PLAY_S2C_SET_EXPERIENCE,
-    PLAY_S2C_SET_SLOT, PLAY_S2C_SPAWN_PLAYER, PLAY_S2C_TIME_UPDATE, PLAY_S2C_UPDATE_HEALTH,
+    PLAY_S2C_SET_SLOT, PLAY_S2C_SPAWN_PLAYER, PLAY_S2C_STATISTICS, PLAY_S2C_TIME_UPDATE, PLAY_S2C_UPDATE_HEALTH,
     PLAY_S2C_WINDOW_ITEMS, ItemWireFormat, PacketStream, _encode_packet_frame, build_chat,
     build_client_status, build_close_window, build_encryption_response,
     build_fml_register_payload, build_handshake, build_keep_alive, build_login_start,
@@ -46,6 +46,7 @@ from .protocol import (
     parse_respawn, parse_set_experience, parse_set_slot, parse_spawn_player, parse_time_update,
     parse_update_health, parse_window_items_tolerant,
 )
+from .server_utilities import ServerUtilitiesManager
 from .shared_store import SharedServerData, SharedServerStore, make_server_key
 from .slp_ping import (
     _configure_socket, abort_stream, compute_mod_diff, invalidate_fml_mod_cache, load_fml_mod_cache,
@@ -60,20 +61,15 @@ from .waypoints import (
 
 VALID_MODES = ("afk", "gtnh_interactive")
 DEFAULT_PLUGIN_CHANNELS: tuple[str, ...] = ("FML|HS", "FML", "BQ_NET_CHAN", "VM_NET_CHAN", "modularui2")
-_STOP_TOTAL_TIMEOUT = 2.8
-_BEFORE_STOP_HOOK_TIMEOUT = 1.2
-_RUNNER_CANCEL_TIMEOUT = 1.2
-_CLOSE_STREAM_TIMEOUT = 0.8
-_AFK_STOP_TIMEOUT = 0.8
-_DISCONNECT_HOOK_TIMEOUT = 1.0
-_UI_COALESCE_DELAY = 0.03
+_STOP_TOTAL_TIMEOUT, _BEFORE_STOP_HOOK_TIMEOUT, _RUNNER_CANCEL_TIMEOUT = 2.8, 1.2, 1.2
+_CLOSE_STREAM_TIMEOUT, _AFK_STOP_TIMEOUT, _DISCONNECT_HOOK_TIMEOUT, _UI_COALESCE_DELAY = 0.8, 0.8, 1.0, 0.03
 
 HANDLED_PLAY_PACKET_IDS: frozenset[int] = frozenset({
     PLAY_S2C_KEEP_ALIVE, PLAY_S2C_JOIN_GAME, PLAY_S2C_CHAT, PLAY_S2C_TIME_UPDATE,
     PLAY_S2C_UPDATE_HEALTH, PLAY_S2C_RESPAWN, PLAY_S2C_PLAYER_POS_LOOK, PLAY_S2C_HELD_ITEM_CHANGE,
     PLAY_S2C_SPAWN_PLAYER, PLAY_S2C_DESTROY_ENTITIES, PLAY_S2C_ENTITY_TELEPORT,
     PLAY_S2C_SET_EXPERIENCE, PLAY_S2C_OPEN_WINDOW, PLAY_S2C_CLOSE_WINDOW, PLAY_S2C_SET_SLOT,
-    PLAY_S2C_WINDOW_ITEMS, PLAY_S2C_CONFIRM_TRANSACTION, PLAY_S2C_PLAYER_LIST_ITEM,
+    PLAY_S2C_WINDOW_ITEMS, PLAY_S2C_CONFIRM_TRANSACTION, PLAY_S2C_STATISTICS, PLAY_S2C_PLAYER_LIST_ITEM,
     PLAY_S2C_CUSTOM_PAYLOAD, PLAY_S2C_DISCONNECT,
 })
 
@@ -197,6 +193,7 @@ class GtnhClient:
             **(relog if isinstance(relog, dict) else {}),
         }
         self.afk = AfkController(self, config=merged_afk, cfg_manager=cfg_manager)
+        self.server_utilities = ServerUtilitiesManager(self)
         if not isinstance(relog, dict):
             # Preserve the legacy constructor delay when no AFK relog settings were supplied.
             self.restart_delay = float(restart_delay)
@@ -258,7 +255,7 @@ class GtnhClient:
             "auto_restart": self.auto_restart, "free_slots": self.inventory.free_player_slots(),
             "known_seed": self.known_seed, "last_gui_status": self.afk.last_gui_status,
             "last_radar_status": self.afk.last_radar_status,
-            "afk": self.afk.get_status(),
+            "afk": self.afk.get_status(), "ftb_stats": self.server_utilities.get_compact_summary(),
             "telemetry": self.telemetry.summary(known_seed=self.known_seed),
         }
 
@@ -580,6 +577,7 @@ class GtnhClient:
             self.server_mods.clear()
             self.known_seed = None
             self.telemetry.clear_server_history()
+            self.server_utilities.reset_server_state()
             self.inventory.item_registry = {}
             quests = getattr(self, "quests", None)
             if quests is not None and hasattr(quests, "_reset"):
@@ -1194,6 +1192,8 @@ class GtnhClient:
             await self._on_play_close_window(payload)
         elif packet_id == PLAY_S2C_CONFIRM_TRANSACTION:
             self.inventory.on_confirm_transaction(**parse_confirm_transaction(payload))
+        elif packet_id == PLAY_S2C_STATISTICS:
+            self.server_utilities.on_statistics_packet(payload)
         elif packet_id == PLAY_S2C_HELD_ITEM_CHANGE:
             await self._on_play_held_item_change(payload)
         elif packet_id == PLAY_S2C_SET_EXPERIENCE:

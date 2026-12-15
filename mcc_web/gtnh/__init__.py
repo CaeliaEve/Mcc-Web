@@ -21,6 +21,8 @@ from .network import (
     resolve_minecraft_srv,
 )
 
+from .server_utilities import ServerUtilitiesManager
+
 __all__ = [
     "HANDLED_PLAY_PACKET_IDS",
     "MAX_WAYPOINTS",
@@ -29,6 +31,7 @@ __all__ = [
     "GtnhClient",
     "PacketTap",
     "ProxyError",
+    "ServerUtilitiesManager",
     "SrvRecord",
     "TelemetryTracker",
     "WaypointStore",

@@ -10,9 +10,10 @@ from uuid import UUID
 from aiohttp import web
 
 from ..config import _block_coordinate, _finite_number
-from ..context import AppContext, bool_field, int_field, str_field, validate_vending_coords
+from ..context import AppContext, bool_field, int_field, parse_query_bool, str_field, validate_vending_coords
 from ..gtnh.afk import DEFAULT_AFK_CONFIG
 from ..gtnh.client import GtnhClient
+from ..gtnh.server_utilities import is_valid_resource_location
 
 
 def _vending_auto_buy_updates(body: dict[str, Any]) -> dict[str, Any]:
@@ -663,6 +664,95 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
     ) -> dict[str, Any]:
         return await pm.vending.run_auto_buy_now()
 
+    async def handle_ftb_stats(request: web.Request) -> web.Response:
+        _, pm, error = ctx.get_gtnh_client(request, allow_afk=True)
+        if error is not None:
+            return error
+        assert pm is not None
+        try:
+            refresh = parse_query_bool(request.query.get("refresh"), False)
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        su = pm.server_utilities
+        if refresh or (su.stats_synced_at is None and pm.in_game_status == "online"):
+            res = await su.refresh_stats(timeout=5.0)
+            return web.json_response(res)
+        return web.json_response({"ok": True, **su.get_stats_snapshot()})
+
+    async def handle_ftb_leaderboards(request: web.Request) -> web.Response:
+        _, pm, error = ctx.get_gtnh_client(request, allow_afk=True)
+        if error is not None:
+            return error
+        assert pm is not None
+        try:
+            refresh = parse_query_bool(request.query.get("refresh"), False)
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        res = await pm.server_utilities.fetch_leaderboard_list(force=refresh, timeout=6.0)
+        return web.json_response(res)
+
+    async def handle_ftb_leaderboard(request: web.Request) -> web.Response:
+        _, pm, error = ctx.get_gtnh_client(request, allow_afk=True)
+        if error is not None:
+            return error
+        assert pm is not None
+        lb_id = (request.query.get("id") or "").strip()
+        if not lb_id or not is_valid_resource_location(lb_id):
+            return web.json_response({"ok": False, "error": "Valid leaderboard id query parameter is required"}, status=400)
+        try:
+            refresh = parse_query_bool(request.query.get("refresh"), False)
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        res = await pm.server_utilities.fetch_leaderboard(lb_id, force=refresh, timeout=6.0)
+        principal = ctx.auth_principal(request)
+        managed_players: list[str] = []
+        for meta_id, meta in instance_mgr.instances_meta.items():
+            if principal is not None and not principal.can_access_instance(meta_id):
+                continue
+            inst_pm = instance_mgr.get_instance(meta_id)
+            pname = (getattr(inst_pm, "player", "") or meta.get("player") or "").strip()
+            if pname and pname not in managed_players:
+                managed_players.append(pname)
+        res["managed_players"] = managed_players
+        return web.json_response(res)
+
+    async def handle_ftb_team(request: web.Request) -> web.Response:
+        _, pm, error = ctx.get_gtnh_client(request, allow_afk=True)
+        if error is not None:
+            return error
+        assert pm is not None
+        try:
+            include_members = parse_query_bool(request.query.get("members"), True)
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        res = await pm.server_utilities.fetch_team(include_members=include_members, timeout=6.0)
+        return web.json_response(res)
+
+    async def handle_ftb_claims(request: web.Request) -> web.Response:
+        _, pm, error = ctx.get_gtnh_client(request, allow_afk=True)
+        if error is not None:
+            return error
+        assert pm is not None
+        raw_sx = request.query.get("start_x")
+        raw_sz = request.query.get("start_z")
+        start_x: Optional[int] = None
+        start_z: Optional[int] = None
+        try:
+            if raw_sx is not None and raw_sx != "":
+                start_x = int(raw_sx)
+                if not -2_000_000 <= start_x <= 2_000_000:
+                    raise ValueError("start_x out of bounds")
+            if raw_sz is not None and raw_sz != "":
+                start_z = int(raw_sz)
+                if not -2_000_000 <= start_z <= 2_000_000:
+                    raise ValueError("start_z out of bounds")
+        except ValueError as exc:
+            return web.json_response({"ok": False, "error": str(exc)}, status=400)
+        res = await pm.server_utilities.fetch_claimed_chunks(
+            start_x=start_x, start_z=start_z, timeout=6.0,
+        )
+        return web.json_response(res)
+
     app.router.add_get("/api/catalog/stats", handle_catalog_stats)
     app.router.add_get("/api/catalog/icon/{icon_key}", handle_catalog_icon)
     app.router.add_get("/api/instances/{id}/inventory", handle_inventory)
@@ -705,3 +795,8 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
     app.router.add_get("/api/instances/{id}/vending/auto-buy", handle_vending_auto_buy_get)
     app.router.add_post("/api/instances/{id}/vending/auto-buy", handle_vending_auto_buy_save)
     app.router.add_post("/api/instances/{id}/vending/auto-buy/run", handle_vending_auto_buy_run)
+    app.router.add_get("/api/instances/{id}/ftb/stats", handle_ftb_stats)
+    app.router.add_get("/api/instances/{id}/ftb/leaderboards", handle_ftb_leaderboards)
+    app.router.add_get("/api/instances/{id}/ftb/leaderboard", handle_ftb_leaderboard)
+    app.router.add_get("/api/instances/{id}/ftb/team", handle_ftb_team)
+    app.router.add_get("/api/instances/{id}/ftb/claims", handle_ftb_claims)

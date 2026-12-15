@@ -1609,3 +1609,132 @@ console.log('OK');
         ):
             with self.subTest(i18n_key=key):
                 self.assertIn(f"'{key}'", i18n)
+
+    async def test_ftb_server_utilities_readonly_ui_contracts(self):
+        html = await self._get_text("/")
+        app = await self._get_app_bundle()
+        css = await self._get_css_bundle()
+        i18n = await self._get_text(I18N_JS)
+        index = IndexMarkup(html)
+
+        # Modal ordering invariant: packet-tap-modal < ftb-modal < mc-tooltip
+        self.assertLess(html.index('id="packet-tap-modal"'), html.index('id="ftb-modal"'))
+        self.assertLess(html.index('id="ftb-modal"'), html.index('id="mc-tooltip"'))
+
+        for element_id in (
+            "btn-open-ftb",
+            "drawer-btn-ftb",
+            "active-bot-playtime",
+            "telemetry-ftb-badge",
+            "ftb-modal",
+            "ftb-title",
+            "ftb-instance-badge",
+            "btn-close-ftb",
+            "ftb-tabs",
+            "btn-ftb-tab-stats",
+            "btn-ftb-tab-leaderboards",
+            "btn-ftb-tab-team",
+            "btn-ftb-tab-claims",
+            "ftb-status",
+            "ftb-panel-stats",
+            "ftb-stats-synced",
+            "ftb-su-badge",
+            "btn-ftb-refresh-stats",
+            "ftb-kpi-total",
+            "ftb-kpi-active",
+            "ftb-kpi-afk",
+            "ftb-kpi-afk-pct",
+            "ftb-afk-ratio-fill",
+            "ftb-stats-details",
+            "ftb-panel-leaderboards",
+            "ftb-lb-select",
+            "ftb-lb-search",
+            "btn-ftb-lb-refresh",
+            "ftb-lb-tbody",
+            "ftb-panel-team",
+            "ftb-team-name",
+            "ftb-team-state",
+            "btn-ftb-team-refresh",
+            "ftb-team-list",
+            "ftb-panel-claims",
+            "ftb-claims-quota",
+            "ftb-loaded-quota",
+            "ftb-claims-pos",
+            "btn-ftb-claims-n",
+            "btn-ftb-claims-s",
+            "btn-ftb-claims-w",
+            "btn-ftb-claims-e",
+            "btn-ftb-claims-center",
+            "btn-ftb-claims-refresh",
+            "ftb-claims-grid",
+            "ftb-claims-detail",
+            "ftb-claims-legend",
+        ):
+            with self.subTest(element_id=element_id):
+                self.assertIn(element_id, index.ids)
+
+        for token in (
+            "/ftb/stats",
+            "/ftb/leaderboards",
+            "/ftb/leaderboard",
+            "/ftb/team",
+            "/ftb/claims",
+            "case 'ftb_stats':",
+            "receiveFtbStats",
+            "openFtbModal",
+            "closeFtbModal",
+        ):
+            with self.subTest(app_token=token):
+                self.assertIn(token, app)
+
+        # Ensure strict read-only frontend: never sends mutating requests to /ftb/
+        self.assertNotRegex(app, r"apiMutateWithPin\([^)]*/ftb/")
+
+        for selector in (
+            r"\.mc-ftb-pill\s*\{",
+            r"\.mc-modal-ftb\s*\{",
+            r"\.mc-ftb-kpi-grid\s*\{",
+            r"\.mc-ftb-claims-grid\s*\{",
+            r"\.mc-ftb-cell\.is-loaded::after\s*\{",
+            r"\.is-su-blue\s*\{",
+        ):
+            with self.subTest(selector=selector):
+                self.assertRegex(css, selector)
+
+        for key in (
+            "sidebar.ftb",
+            "sidebar.playtime",
+            "ftb.title",
+            "ftb.readonly_badge",
+            "ftb.tab_stats",
+            "ftb.tab_leaderboards",
+            "ftb.tab_team",
+            "ftb.tab_claims",
+            "ftb.kpi_total",
+            "ftb.kpi_active",
+            "ftb.kpi_afk",
+            "ftb.kpi_afk_pct",
+            "ftb.quota_claimed",
+            "ftb.quota_loaded",
+        ):
+            with self.subTest(i18n_key=key):
+                self.assertIn(f"'{key}'", i18n)
+
+        node = shutil.which("node")
+        if node is not None:
+            ftb_uri = (STATIC_DIR / "js" / "app" / "ftb.mjs").resolve().as_uri()
+            script = f"""
+import assert from 'node:assert/strict';
+import {{ formatPlaytime, formatPlaytimeCompact }} from {json.dumps(ftb_uri)};
+assert.equal(formatPlaytime(null), '—');
+assert.equal(formatPlaytime(45), '45s');
+assert.equal(formatPlaytime(125), '2m 5s');
+assert.equal(formatPlaytime(3665), '1h 1m');
+assert.equal(formatPlaytime(90060), '1d 1h 1m');
+assert.equal(formatPlaytimeCompact(90060), '1d 1h');
+assert.equal(formatPlaytimeCompact(3665), '1h 1m');
+console.log('OK');
+"""
+            proc = subprocess.run([node, "--input-type=module", "-e", script], capture_output=True, text=True, check=False)
+            self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
+            self.assertEqual(proc.stdout.strip(), "OK")

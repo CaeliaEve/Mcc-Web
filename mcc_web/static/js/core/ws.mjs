@@ -22,6 +22,7 @@ const wsHandlers = {
   receiveDeviceGui: null,
   receiveAuthPrompt: null,
   receiveTelemetry: null,
+  receiveFtbStats: null,
   receiveFleetDigest: null,
 };
 
@@ -45,6 +46,7 @@ const renderAfkStatus = () => wsHandlers.renderAfkStatus?.();
 const receiveDeviceGui = (id, contents) => wsHandlers.receiveDeviceGui?.(id, contents);
 const receiveAuthPrompt = (id, contents) => wsHandlers.receiveAuthPrompt?.(id, contents);
 const receiveTelemetry = (id, contents, partial) => wsHandlers.receiveTelemetry?.(id, contents, partial);
+const receiveFtbStats = (id, contents, partial) => wsHandlers.receiveFtbStats?.(id, contents, partial);
 
 export function sendSubscribeView(tab = appState.activeTab) {
   if (!socket || socket.readyState !== WebSocket.OPEN || appState.activeId == null) return;
@@ -209,6 +211,9 @@ export function handleWsMessage(message) {
       break;
     case 'telemetry':
       receiveTelemetry(id, contents, false);
+      break;
+    case 'ftb_stats':
+      receiveFtbStats(id, contents, false);
       break;
     case 'inventory':
     case 'inventory_summary':

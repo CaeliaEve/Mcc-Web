@@ -54,6 +54,10 @@ import {
   renderPacketTap,
 } from './packet_tap.mjs';
 import {
+  bindFtbControls, closeFtbModal, ftbStates, receiveFtbStats,
+  renderFtbIndicators, renderFtbModal,
+} from './ftb.mjs';
+import {
   activateTab, addInstance, cancelAddInstance, cancelEditInstance,
   changeLifecycle, closeEditInstance, dismissInstancePing, getEditingInstanceId,
   loadInstances, markAddAutostartTouched, pingActiveInstance, pingStates,
@@ -69,6 +73,7 @@ function resetUiOnLogout() {
   closeOps();
   closeWaypoints();
   closePacketTap();
+  closeFtbModal();
   closeTouchActionSheet(false);
   setTabletRailExpanded(false);
   setPlayersPopover(false);
@@ -78,6 +83,7 @@ function resetUiOnLogout() {
   closeEditInstance();
   afkStates.clear();
   telemetryStates.clear();
+  ftbStates.clear();
   pingStates.clear();
   logEntriesByInstance.clear();
   resetTerminalHistory();
@@ -92,6 +98,7 @@ function resetUiOnLogout() {
   renderActive();
   renderAfkStatus();
   renderTelemetry();
+  renderFtbIndicators();
   renderAuthPrompt();
   renderMobileNav();
 }
@@ -104,6 +111,7 @@ export function refreshLocalizedUi() {
   renderActive();
   renderAfkStatus();
   renderTelemetry();
+  renderFtbIndicators();
   renderAuthPrompt();
   renderMobileNav();
   if (isVisible('add-instance-modal')) updateAddFields();
@@ -133,6 +141,10 @@ export function refreshLocalizedUi() {
   if (isVisible('packet-tap-modal')) {
     applyDom($('packet-tap-modal'));
     renderPacketTap();
+  }
+  if (isVisible('ftb-modal')) {
+    applyDom($('ftb-modal'));
+    renderFtbModal();
   }
   notifyViews('onLangChanged', getLang());
 }
@@ -173,6 +185,7 @@ function bindControls() {
   bindOpsControls();
   bindWaypointsControls();
   bindPacketTapControls();
+  bindFtbControls();
   click(['btn-top-ping', 'btn-ping-instance', 'drawer-btn-ping'], run(pingActiveInstance));
   click(['btn-close-inst-ping'], dismissInstancePing);
   click(['btn-test-add-server'], run(() => testModalServer('add')));
@@ -311,6 +324,7 @@ function bindControls() {
       }
       else if (isVisible('ops-modal')) closeOps();
       else if (isVisible('packet-tap-modal')) closePacketTap();
+      else if (isVisible('ftb-modal')) closeFtbModal();
       else if (isVisible('waypoints-modal')) closeWaypoints();
       else if (isVisible('about-modal')) closeAbout();
       else if (isPlayersPopoverOpen()) setPlayersPopover(false);
@@ -371,6 +385,7 @@ export function initApp() {
     receiveDeviceGui,
     receiveAuthPrompt,
     receiveTelemetry,
+    receiveFtbStats,
     receiveFleetDigest,
   });
 
@@ -401,6 +416,7 @@ export function initApp() {
   activateTab('terminal');
   renderActive();
   renderTelemetry();
+  renderFtbIndicators();
   bindControls();
   initMobileShell();
   window.__MCC_INIT_GTNH__?.(window.GtnhApp);

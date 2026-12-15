@@ -73,6 +73,7 @@
             <div class="mc-field"><span data-i18n="sidebar.mode">Mode</span> <strong id="active-bot-mode">—</strong></div>
             <div class="mc-field"><span data-i18n="sidebar.uptime">Uptime</span> <strong id="uptime-value">—</strong></div>
             <div class="mc-field"><span data-i18n="sidebar.dim">Dimension</span> <strong id="active-bot-dim">DIM 0</strong></div>
+            <div class="mc-field"><span data-i18n="sidebar.playtime">Playtime</span> <strong id="active-bot-playtime">—</strong></div>
           </div>
           <div class="mc-stat-strip">
             <button id="btn-start" class="mc-btn mc-btn-primary" type="button" data-i18n="sidebar.start">Start</button>
@@ -100,6 +101,7 @@
             <span class="mc-badge">v0.7.0</span>
           </div>
           <div class="mc-sidebar-about-actions">
+            <button id="btn-open-ftb" class="mc-btn mc-btn-sm" type="button" aria-haspopup="dialog" aria-controls="ftb-modal" data-i18n="sidebar.ftb" disabled>FTB Stats</button>
             <button id="btn-open-waypoints" class="mc-btn mc-btn-sm" type="button" aria-haspopup="dialog" aria-controls="waypoints-modal" data-i18n="sidebar.waypoints" disabled>Waypoints</button>
             <button id="btn-open-packet-tap" class="mc-btn mc-btn-sm" type="button" aria-haspopup="dialog" aria-controls="packet-tap-modal" data-i18n="sidebar.packet_tap" disabled>Packet Tap</button>
             <button id="btn-open-alerts" class="mc-btn mc-btn-sm" type="button" aria-haspopup="dialog" aria-controls="alerts-modal" data-i18n="sidebar.alerts" disabled>Alerts</button>
@@ -180,6 +182,7 @@
                 <p id="telemetry-astro-empty" class="mc-form-note hidden" data-i18n="telemetry.astro_empty" hidden>Waiting for 0x03 world time sync…</p>
               </div>
             </div>
+            <button id="telemetry-ftb-badge" class="mc-btn mc-btn-sm mc-ftb-pill hidden" type="button" aria-haspopup="dialog" aria-controls="ftb-modal" title="FTB / ServerUtilities Stats (Read-Only)" data-i18n-title="ftb.pill_title" hidden>—</button>
           </div>
           <div class="mc-telemetry-actions">
             <div class="mc-players-popover-wrap mc-nearby-popover-wrap">
@@ -438,6 +441,7 @@
       <button id="drawer-btn-theme" class="mc-btn mc-btn-sm mc-theme-btn" type="button">Dark ⇄ Classic</button>
       <button id="drawer-btn-auth" class="mc-btn mc-btn-sm" type="button" data-i18n="top.auth">Auth</button>
       <button id="drawer-btn-change-password" class="mc-btn mc-btn-sm" type="button" aria-haspopup="dialog" data-i18n="top.change_password" disabled>Password</button>
+      <button id="drawer-btn-ftb" class="mc-btn mc-btn-sm" type="button" aria-haspopup="dialog" aria-controls="ftb-modal" data-i18n="sidebar.ftb" disabled>FTB Stats</button>
       <button id="drawer-btn-waypoints" class="mc-btn mc-btn-sm" type="button" aria-haspopup="dialog" aria-controls="waypoints-modal" data-i18n="sidebar.waypoints" disabled>Waypoints</button>
       <button id="drawer-btn-packet-tap" class="mc-btn mc-btn-sm" type="button" aria-haspopup="dialog" aria-controls="packet-tap-modal" data-i18n="sidebar.packet_tap" disabled>Packet Tap</button>
       <button id="drawer-btn-alerts" class="mc-btn mc-btn-sm" type="button" aria-haspopup="dialog" aria-controls="alerts-modal" data-i18n="sidebar.alerts" disabled>Alerts</button>
@@ -1426,6 +1430,142 @@
         </table>
       </div>
       <p id="ptap-empty" class="mc-alert-empty hidden" data-i18n="ptap.empty" hidden>No packets matched the current filter.</p>
+    </section>
+  </div>
+
+  <div id="ftb-modal" class="mc-modal-backdrop hidden" hidden>
+    <section class="mc-modal mc-modal-ftb" role="dialog" aria-modal="true" aria-labelledby="ftb-title">
+      <header class="mc-panel-header">
+        <div class="mc-wp-header-title">
+          <h2 id="ftb-title" class="mc-panel-title" data-i18n="ftb.title">FTB / ServerUtilities</h2>
+          <span id="ftb-instance-badge" class="mc-badge is-muted"></span>
+          <span class="mc-badge is-emerald" data-i18n="ftb.readonly_badge">Read-Only</span>
+        </div>
+        <button id="btn-close-ftb" class="mc-btn mc-btn-sm" type="button" data-i18n="common.close">Close</button>
+      </header>
+      <div id="ftb-tabs" class="mc-alerts-tabs" role="tablist" aria-labelledby="ftb-title">
+        <button id="btn-ftb-tab-stats" class="mc-tab is-active" type="button" role="tab" aria-selected="true" aria-controls="ftb-panel-stats" data-ftb-tab="stats">
+          <span data-i18n="ftb.tab_stats">Overview</span>
+        </button>
+        <button id="btn-ftb-tab-leaderboards" class="mc-tab" type="button" role="tab" aria-selected="false" aria-controls="ftb-panel-leaderboards" data-ftb-tab="leaderboards" tabindex="-1">
+          <span data-i18n="ftb.tab_leaderboards">Leaderboards</span>
+        </button>
+        <button id="btn-ftb-tab-team" class="mc-tab" type="button" role="tab" aria-selected="false" aria-controls="ftb-panel-team" data-ftb-tab="team" tabindex="-1">
+          <span data-i18n="ftb.tab_team">Team</span>
+        </button>
+        <button id="btn-ftb-tab-claims" class="mc-tab" type="button" role="tab" aria-selected="false" aria-controls="ftb-panel-claims" data-ftb-tab="claims" tabindex="-1">
+          <span data-i18n="ftb.tab_claims">Claimed Chunks</span>
+        </button>
+      </div>
+      <p id="ftb-status" class="mc-alerts-status" role="status"></p>
+
+      <section id="ftb-panel-stats" class="mc-ftb-panel" role="tabpanel" aria-labelledby="btn-ftb-tab-stats" tabindex="0">
+        <div class="mc-ftb-toolbar">
+          <div class="mc-ftb-toolbar-badges">
+            <span id="ftb-stats-synced" class="mc-badge is-muted">—</span>
+            <span id="ftb-su-badge" class="mc-badge is-muted">—</span>
+          </div>
+          <button id="btn-ftb-refresh-stats" class="mc-btn mc-btn-primary mc-btn-sm" type="button" data-i18n="ftb.refresh_stats">Sync Stats (0x16)</button>
+        </div>
+        <div class="mc-ftb-kpi-grid">
+          <div class="mc-subpanel mc-ftb-kpi">
+            <span class="mc-ftb-kpi-label" data-i18n="ftb.kpi_total">Total Playtime</span>
+            <strong id="ftb-kpi-total" class="mc-ftb-kpi-value">—</strong>
+            <span id="ftb-kpi-total-sub" class="mc-ftb-kpi-sub"></span>
+          </div>
+          <div class="mc-subpanel mc-ftb-kpi is-active-tone">
+            <span class="mc-ftb-kpi-label" data-i18n="ftb.kpi_active">Active Playtime</span>
+            <strong id="ftb-kpi-active" class="mc-ftb-kpi-value">—</strong>
+            <span id="ftb-kpi-active-sub" class="mc-ftb-kpi-sub"></span>
+          </div>
+          <div class="mc-subpanel mc-ftb-kpi is-afk-tone">
+            <span class="mc-ftb-kpi-label" data-i18n="ftb.kpi_afk">AFK Time</span>
+            <strong id="ftb-kpi-afk" class="mc-ftb-kpi-value">—</strong>
+            <span id="ftb-kpi-afk-sub" class="mc-ftb-kpi-sub"></span>
+          </div>
+          <div class="mc-subpanel mc-ftb-kpi">
+            <span class="mc-ftb-kpi-label" data-i18n="ftb.kpi_afk_pct">AFK Ratio</span>
+            <strong id="ftb-kpi-afk-pct" class="mc-ftb-kpi-value">—</strong>
+            <span class="mc-ftb-ratio-track" aria-hidden="true"><span id="ftb-afk-ratio-fill" class="mc-ftb-ratio-fill"></span></span>
+          </div>
+        </div>
+        <dl id="ftb-stats-details" class="mc-subpanel mc-ftb-meta-grid"></dl>
+        <p id="ftb-stats-empty" class="mc-alert-empty hidden" data-i18n="ftb.stats_empty" hidden>No statistics synced yet. Start the instance or click Sync Stats.</p>
+      </section>
+
+      <section id="ftb-panel-leaderboards" class="mc-ftb-panel hidden" role="tabpanel" aria-labelledby="btn-ftb-tab-leaderboards" tabindex="0" hidden>
+        <div class="mc-ftb-toolbar">
+          <select id="ftb-lb-select" class="mc-select mc-ftb-lb-select" aria-label="Leaderboard" data-i18n-aria="ftb.lb_select_aria"></select>
+          <input id="ftb-lb-search" class="mc-input mc-ftb-lb-search" type="search" placeholder="Filter player..." data-i18n-placeholder="ftb.lb_search_placeholder" aria-label="Filter player" data-i18n-aria="ftb.lb_search_placeholder" spellcheck="false">
+          <button id="btn-ftb-lb-refresh" class="mc-btn mc-btn-sm" type="button" data-i18n="alerts.refresh">Refresh</button>
+        </div>
+        <div class="mc-ftb-lb-meta-row">
+          <span id="ftb-lb-meta" class="mc-form-note"></span>
+          <div class="mc-ftb-toolbar-badges">
+            <span class="mc-badge is-emerald" data-i18n="ftb.tag_self">Self</span>
+            <span class="mc-badge is-gold" data-i18n="ftb.tag_managed">Managed Alt</span>
+          </div>
+        </div>
+        <div class="mc-ptap-table-wrap mc-ftb-table-wrap">
+          <table class="mc-ptap-table mc-ftb-table">
+            <thead>
+              <tr>
+                <th scope="col" data-i18n="ftb.col_rank">#</th>
+                <th scope="col" data-i18n="ftb.col_player">Player</th>
+                <th scope="col" data-i18n="ftb.col_value">Value</th>
+                <th scope="col" data-i18n="ftb.col_tag">Tag</th>
+              </tr>
+            </thead>
+            <tbody id="ftb-lb-tbody"></tbody>
+          </table>
+        </div>
+        <p id="ftb-lb-empty" class="mc-alert-empty hidden" data-i18n="ftb.lb_empty" hidden>Select a leaderboard to inspect server rankings.</p>
+      </section>
+
+      <section id="ftb-panel-team" class="mc-ftb-panel hidden" role="tabpanel" aria-labelledby="btn-ftb-tab-team" tabindex="0" hidden>
+        <div class="mc-ftb-toolbar">
+          <div class="mc-ftb-toolbar-badges">
+            <strong id="ftb-team-name" class="mc-ftb-team-title">—</strong>
+            <span id="ftb-team-state" class="mc-badge is-muted">—</span>
+          </div>
+          <button id="btn-ftb-team-refresh" class="mc-btn mc-btn-sm" type="button" data-i18n="alerts.refresh">Refresh</button>
+        </div>
+        <p id="ftb-team-note" class="mc-form-note hidden" hidden></p>
+        <ul id="ftb-team-list" class="mc-ftb-team-list" role="list"></ul>
+        <p id="ftb-team-empty" class="mc-alert-empty hidden" data-i18n="ftb.team_empty" hidden>No team data loaded yet.</p>
+      </section>
+
+      <section id="ftb-panel-claims" class="mc-ftb-panel hidden" role="tabpanel" aria-labelledby="btn-ftb-tab-claims" tabindex="0" hidden>
+        <div class="mc-ftb-toolbar">
+          <div class="mc-ftb-toolbar-badges">
+            <span id="ftb-claims-quota" class="mc-badge is-muted">—</span>
+            <span id="ftb-loaded-quota" class="mc-badge is-muted">—</span>
+            <span id="ftb-claims-pos" class="mc-badge is-muted">—</span>
+          </div>
+          <div class="mc-ftb-pan-group" role="group" aria-label="Chunk map navigation" data-i18n-aria="ftb.claims_nav_aria">
+            <button id="btn-ftb-claims-w" class="mc-btn mc-btn-sm" type="button" aria-label="Pan West" data-i18n-aria="ftb.pan_west">W</button>
+            <button id="btn-ftb-claims-n" class="mc-btn mc-btn-sm" type="button" aria-label="Pan North" data-i18n-aria="ftb.pan_north">N</button>
+            <button id="btn-ftb-claims-center" class="mc-btn mc-btn-sm" type="button" data-i18n="ftb.pan_center">Center</button>
+            <button id="btn-ftb-claims-s" class="mc-btn mc-btn-sm" type="button" aria-label="Pan South" data-i18n-aria="ftb.pan_south">S</button>
+            <button id="btn-ftb-claims-e" class="mc-btn mc-btn-sm" type="button" aria-label="Pan East" data-i18n-aria="ftb.pan_east">E</button>
+            <button id="btn-ftb-claims-refresh" class="mc-btn mc-btn-sm" type="button" data-i18n="alerts.refresh">Refresh</button>
+          </div>
+        </div>
+        <div class="mc-ftb-claims-layout">
+          <div class="mc-subpanel mc-ftb-claims-stage">
+            <div class="mc-ftb-compass" aria-hidden="true">N ↑</div>
+            <div id="ftb-claims-grid" class="mc-ftb-claims-grid" role="grid" aria-label="15 by 15 claimed chunks grid" data-i18n-aria="ftb.claims_grid_aria"></div>
+          </div>
+          <div class="mc-ftb-claims-side">
+            <div id="ftb-claims-detail" class="mc-subpanel mc-ftb-claims-detail"></div>
+            <div class="mc-subpanel mc-ftb-legend-box">
+              <h3 class="mc-panel-title" data-i18n="ftb.claims_legend">Teams in View</h3>
+              <ul id="ftb-claims-legend" class="mc-ftb-claims-legend" role="list"></ul>
+            </div>
+          </div>
+        </div>
+        <p id="ftb-claims-empty" class="mc-alert-empty hidden" data-i18n="ftb.claims_empty" hidden>No claimed chunks loaded yet.</p>
+      </section>
     </section>
   </div>
 

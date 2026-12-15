@@ -19,6 +19,9 @@ class SharedServerData:
     quest_configs: dict[str, Any] = field(default_factory=dict)
     trade_groups: dict[str, dict] = field(default_factory=dict)
     trade_db_version: int | None = None
+    su_leaderboards_list: list[dict[str, str]] = field(default_factory=list)
+    su_leaderboards_list_at: float = 0.0
+    su_leaderboards_cache: dict[str, tuple[float, dict[str, Any]]] = field(default_factory=dict)
     _owners: set[object] = field(default_factory=set, repr=False)
 
     def clear(self) -> None:
@@ -28,12 +31,37 @@ class SharedServerData:
         self.quest_configs.clear()
         self.trade_groups.clear()
         self.trade_db_version = None
+        self.su_leaderboards_list.clear()
+        self.su_leaderboards_list_at = 0.0
+        self.su_leaderboards_cache.clear()
         self._owners.clear()
+
+
+@dataclass(slots=True)
+class SharedSuCache:
+    """Lightweight per-server ServerUtilities leaderboard cache (works across AFK & GTNH modes)."""
+
+    leaderboards_list: list[dict[str, str]] = field(default_factory=list)
+    leaderboards_list_at: float = 0.0
+    leaderboards_cache: dict[str, tuple[float, dict[str, Any]]] = field(default_factory=dict)
+
+    def clear(self) -> None:
+        self.leaderboards_list.clear()
+        self.leaderboards_list_at = 0.0
+        self.leaderboards_cache.clear()
 
 
 class SharedServerStore:
     def __init__(self) -> None:
         self._buckets: dict[tuple[str, int], SharedServerData] = {}
+        self._su_caches: dict[tuple[str, int], SharedSuCache] = {}
+
+    def get_su_cache(self, host: str, port: int) -> SharedSuCache:
+        key = make_server_key(host, port)
+        cache = self._su_caches.get(key)
+        if cache is None:
+            cache = self._su_caches[key] = SharedSuCache()
+        return cache
 
     def acquire(self, host: str, port: int, owner: object) -> SharedServerData:
         key = make_server_key(host, port)
@@ -79,4 +107,7 @@ class SharedServerStore:
         for bucket in self._buckets.values():
             bucket.clear()
         self._buckets.clear()
+        for cache in self._su_caches.values():
+            cache.clear()
+        self._su_caches.clear()
         reclaim_memory()

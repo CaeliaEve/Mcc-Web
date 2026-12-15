@@ -49,6 +49,7 @@ PLAY_S2C_CLOSE_WINDOW = 0x2E
 PLAY_S2C_SET_SLOT = 0x2F
 PLAY_S2C_WINDOW_ITEMS = 0x30
 PLAY_S2C_CONFIRM_TRANSACTION = 0x32
+PLAY_S2C_STATISTICS = 0x37
 PLAY_S2C_PLAYER_LIST_ITEM = 0x38
 PLAY_S2C_CUSTOM_PAYLOAD = 0x3F
 PLAY_S2C_DISCONNECT = 0x40
@@ -65,6 +66,8 @@ PLAY_C2S_CLICK_WINDOW = 0x0E
 PLAY_C2S_CONFIRM_TRANSACTION = 0x0F
 PLAY_C2S_CLIENT_STATUS = 0x16
 PLAY_C2S_CUSTOM_PAYLOAD = 0x17
+CLIENT_STATUS_RESPAWN = 0
+CLIENT_STATUS_REQUEST_STATS = 1
 
 
 def _check_varint_limit(max_bytes: int) -> None:
@@ -1287,3 +1290,17 @@ def parse_confirm_transaction(payload: bytes) -> dict[str, int | bool]:
 
 def parse_disconnect(payload: bytes) -> str:
     return BufferReader(payload).read_string()
+
+
+def parse_statistics(payload: bytes, *, max_entries: int = 65535) -> dict[str, int]:
+    """Decode vanilla 1.7.10 Play S2C 0x37 Statistics packet (VarInt count + (name, VarInt) pairs)."""
+    reader = BufferReader(payload)
+    count = reader.read_varint()
+    if count < 0 or count > max_entries:
+        raise ValueError(f"Invalid statistics entry count: {count}")
+    stats: dict[str, int] = {}
+    for _ in range(count):
+        name = reader.read_string(32767)
+        value = reader.read_varint()
+        stats[name] = value
+    return stats
