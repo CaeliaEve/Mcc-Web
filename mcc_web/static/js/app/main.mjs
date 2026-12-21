@@ -58,7 +58,7 @@ import {
   renderFtbIndicators, renderFtbModal,
 } from './ftb.mjs';
 import {
-  activateTab, addInstance, cancelAddInstance, cancelEditInstance,
+  activateTab, addInstance, avatarLoadStates, cancelAddInstance, cancelEditInstance,
   changeLifecycle, closeEditInstance, dismissInstancePing, getEditingInstanceId,
   loadInstances, markAddAutostartTouched, pingActiveInstance, pingStates,
   receiveFleetDigest, receiveStatus, refreshDeletedInstance, renderActive, renderRoster,
@@ -85,6 +85,7 @@ function resetUiOnLogout() {
   telemetryStates.clear();
   ftbStates.clear();
   pingStates.clear();
+  avatarLoadStates.clear();
   logEntriesByInstance.clear();
   resetTerminalHistory();
   $('cmd-input').value = '';

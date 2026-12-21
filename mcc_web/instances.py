@@ -22,6 +22,7 @@ from mcc_web.config import (
     read_legacy_ini_settings,
 )
 from mcc_web.gtnh.afk import DEFAULT_AFK_CONFIG, normalize_afk_config
+from mcc_web.gtnh.avatar import invalidate_avatar_cache
 from mcc_web.gtnh.catalog import ItemCatalog
 from mcc_web.gtnh.client import GtnhClient, VALID_MODES, WaypointStore
 from mcc_web.gtnh.network import validate_proxy_alias
@@ -127,6 +128,7 @@ class InstanceInfo:
     auth_server_url: str = ""
     quest_choice_preset_id: Optional[str] = None
     proxy_alias: str = ""
+    player_uuid: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -362,8 +364,18 @@ class MultiInstanceManager:
 
         def _persist_resolved_player(resolved_name: str) -> None:
             current = self.instances_meta.get(inst_id)
-            if current is not None and resolved_name and current.get("player") != resolved_name:
+            if current is None:
+                return
+            changed = False
+            if resolved_name and current.get("player") != resolved_name:
                 current["player"] = resolved_name
+                changed = True
+            proc_ref = self.proc_managers.get(inst_id)
+            resolved_uuid = str(getattr(proc_ref, "player_uuid", "") or "").strip()
+            if resolved_uuid and current.get("player_uuid") != resolved_uuid:
+                current["player_uuid"] = resolved_uuid
+                changed = True
+            if changed:
                 self._save_meta()
 
         server_host, server_port = self._saved_server_address(meta)
@@ -476,6 +488,12 @@ class MultiInstanceManager:
             auth_server_url=meta.get("auth_server_url", ""),
             quest_choice_preset_id=meta.get("quest_choice_preset_id") or None,
             proxy_alias=str(meta.get("proxy_alias", "") or ""),
+            player_uuid=str(
+                status.get("player_uuid")
+                or getattr(proc, "player_uuid", "")
+                or meta.get("player_uuid", "")
+                or ""
+            ),
         )
 
     def get_instance(self, instance_id: str) -> Optional[GtnhClient]:
@@ -726,6 +744,8 @@ class MultiInstanceManager:
                 meta["proxy_alias"] = next_proxy_alias
                 if auth_changed:
                     meta["player"] = next_login or next_name
+                    meta["player_uuid"] = ""
+                    invalidate_avatar_cache(inst_dir)
 
                 if clear_pin:
                     meta["pin_hash"] = None

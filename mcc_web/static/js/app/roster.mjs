@@ -24,6 +24,7 @@ import {
 import { renderMobileNav } from './mobile.mjs';
 
 export const pingStates = new Map();
+export const avatarLoadStates = new Map();
 
 let rosterRequest = 0;
 let addInstanceFocus = null;
@@ -89,6 +90,57 @@ export function avatar(name) {
   return svg;
 }
 
+function hashStringHex(value) {
+  let hash = 2166136261;
+  for (const ch of String(value || '')) {
+    hash ^= ch.codePointAt(0);
+    hash = Math.imul(hash, 16777619) >>> 0;
+  }
+  return hash.toString(16).padStart(8, '0');
+}
+
+export function instanceAvatarUrl(instance) {
+  if (!instance || instance.id == null) return null;
+  const accountType = String(instance.account_type ?? instance.auth_type ?? '').toLowerCase();
+  if (accountType !== 'microsoft' && accountType !== 'yggdrasil') return null;
+  const key = `${accountType}|${instance.player_uuid || ''}|${playerName(instance)}|${instance.auth_server_url || ''}`;
+  return `${instanceUrl(instance.id, '/avatar')}?v=${hashStringHex(key)}`;
+}
+
+export function instanceAvatar(instance) {
+  const wrap = create('span', 'mc-avatar');
+  wrap.setAttribute('aria-hidden', 'true');
+  const src = instanceAvatarUrl(instance);
+  if (!src || avatarLoadStates.get(src) === 'fail') {
+    wrap.append(avatar(instance?.name || instance?.id || 'Player'));
+    return wrap;
+  }
+  const loaded = avatarLoadStates.get(src) === 'ok';
+  const fallback = loaded ? null : avatar(instance?.name || instance?.id || 'Player');
+  if (fallback) wrap.append(fallback);
+
+  const img = create('img', `mc-roster-avatar mc-pixel-art${loaded ? '' : ' is-loading'}`);
+  img.src = src;
+  img.width = 28;
+  img.height = 28;
+  img.alt = '';
+  img.decoding = 'async';
+  img.addEventListener('load', () => {
+    avatarLoadStates.set(src, 'ok');
+    img.classList.remove('is-loading');
+    fallback?.remove();
+  }, { once: true });
+  img.addEventListener('error', () => {
+    avatarLoadStates.set(src, 'fail');
+    img.remove();
+    if (!wrap.childElementCount) {
+      wrap.append(avatar(instance?.name || instance?.id || 'Player'));
+    }
+  }, { once: true });
+  wrap.append(img);
+  return wrap;
+}
+
 export function rosterCard(instance) {
   const card = create('div', 'mc-roster-card mc-roster-item');
   const selected = instance.id === appState.activeId;
@@ -103,7 +155,7 @@ export function rosterCard(instance) {
   const info = create('span', 'mc-roster-info');
   info.append(create('strong', 'mc-roster-name', instance.name),
     create('span', 'mc-roster-meta', `${playerName(instance)} · ${serviceAddress(instance)}`));
-  select.append(avatar(instance.name), lamp, info,
+  select.append(instanceAvatar(instance), lamp, info,
     create('span', `mc-badge mc-badge-${instance.mode === 'gtnh_interactive' ? 'gtnh' : 'afk'}`, modeLabel(instance.mode)));
   if (instance.has_pin) select.append(create('span', 'mc-badge mc-badge-pin', 'PIN'));
   select.addEventListener('click', () => {
@@ -231,6 +283,10 @@ export function forgetInstance(id) {
   telemetryStates.delete(id);
   ftbStates.delete(id);
   pingStates.delete(id);
+  const prefix = `${instanceUrl(id, '/avatar')}?`;
+  for (const key of avatarLoadStates.keys()) {
+    if (key.startsWith(prefix)) avatarLoadStates.delete(key);
+  }
   authPrompts.delete(id);
   lastLogSeqByInstance.delete(id);
   logEntriesByInstance.delete(id);
@@ -403,7 +459,7 @@ export function receiveStatus(id, update, autoOpenAuth = false) {
   if (state === 'offline' && priorState !== 'offline') {
     telemetryStates.delete(id);
   }
-  const rosterFields = ['name', 'player', 'login', 'server_host', 'server_port', 'account_type', 'auth_server_url', 'mode', 'has_pin'];
+  const rosterFields = ['name', 'player', 'player_uuid', 'login', 'server_host', 'server_port', 'account_type', 'auth_server_url', 'mode', 'has_pin'];
   if (priorState !== state || rosterFields.some((key) => before[key] !== after[key])) renderRoster();
   if (id !== appState.activeId) return;
   renderActive();

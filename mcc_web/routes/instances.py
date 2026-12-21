@@ -486,6 +486,44 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
             headers={"Cache-Control": "no-store"},
         )
 
+    async def handle_instance_avatar(request: web.Request) -> web.Response:
+        inst_id = request.match_info["id"]
+        if (err := ctx.require_auth(request, instance_id=inst_id)) is not None:
+            return err
+        meta = instance_mgr.instances_meta.get(inst_id)
+        pm, not_found = ctx.get_instance_or_404(inst_id)
+        if not_found is not None or meta is None:
+            return web.json_response({"error": "Instance not found"}, status=404)
+        account_type = str(meta.get("account_type", getattr(pm, "account_type", "offline")) or "offline").lower()
+        if account_type not in ("microsoft", "yggdrasil"):
+            return web.Response(status=404, headers={"Cache-Control": "private, max-age=300"})
+        try:
+            force_refresh = parse_query_bool(request.query.get("refresh"), False)
+        except ValueError as exc:
+            return web.json_response({"error": str(exc)}, status=400)
+        player = str(getattr(pm, "player", "") or meta.get("player") or meta.get("login") or "").strip()
+        player_uuid = str(getattr(pm, "player_uuid", "") or meta.get("player_uuid") or "").strip()
+        auth_url = str(meta.get("auth_server_url") or getattr(pm, "authlib_server", "") or "").strip()
+        inst_dir = instance_mgr._instance_data_dir(inst_id)
+        png, etag = await ctx.avatar_service.get_avatar_png(
+            inst_id=inst_id,
+            account_type=account_type,
+            player=player,
+            player_uuid=player_uuid,
+            auth_server_url=auth_url,
+            inst_dir=inst_dir,
+            force_refresh=force_refresh,
+        )
+        if not png:
+            return web.Response(status=404, headers={"Cache-Control": "private, max-age=60"})
+        etag_hdr = f'"{etag}"' if etag else ""
+        headers = {"Cache-Control": "private, max-age=300"}
+        if etag_hdr:
+            headers["ETag"] = etag_hdr
+            if request.headers.get("If-None-Match", "").strip() == etag_hdr:
+                return web.Response(status=304, headers=headers)
+        return web.Response(body=png, content_type="image/png", headers=headers)
+
     async def handle_instance_respawn(request: web.Request) -> web.Response:
         inst_id = request.match_info["id"]
         body, error = await ctx.instance_post_body(request, inst_id, allow_empty=True, mc_write=True)
@@ -928,6 +966,7 @@ def register_routes(app: web.Application, ctx: AppContext) -> None:
     app.router.add_get("/api/instances/{id}/afk", handle_instance_afk_get)
     app.router.add_post("/api/instances/{id}/afk", handle_instance_afk_save)
     app.router.add_get("/api/instances/{id}/telemetry", handle_instance_telemetry)
+    app.router.add_get("/api/instances/{id}/avatar", handle_instance_avatar)
     app.router.add_get("/api/instances/{id}/ping", handle_instance_ping)
     app.router.add_get("/api/instances/{id}/packet-tap", handle_instance_packet_tap_get)
     app.router.add_post("/api/instances/{id}/packet-tap/clear", handle_instance_packet_tap_clear)

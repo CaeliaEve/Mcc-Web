@@ -1739,3 +1739,38 @@ console.log('OK');
             proc = subprocess.run([node, "--input-type=module", "-e", script], capture_output=True, text=True, check=False)
             self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
             self.assertEqual(proc.stdout.strip(), "OK")
+
+    async def test_roster_real_player_head_avatar_contracts(self):
+        app = await self._get_app_bundle()
+        css = await self._get_css_bundle()
+
+        for token in ("instanceAvatarUrl", "instanceAvatar", "avatarLoadStates", "/avatar"):
+            with self.subTest(app_token=token):
+                self.assertIn(token, app)
+
+        for selector in (
+            r"\.mc-avatar\s*\{",
+            r"\.mc-avatar\s*>\s*img\.mc-roster-avatar\s*\{",
+            r"\.mc-avatar\s*>\s*img\.mc-roster-avatar\.is-loading\s*\{",
+        ):
+            with self.subTest(selector=selector):
+                self.assertRegex(css, selector)
+
+        node = shutil.which("node")
+        if node is not None:
+            roster_uri = (STATIC_DIR / "js" / "app" / "roster.mjs").resolve().as_uri()
+            script = f"""
+import assert from 'node:assert/strict';
+import {{ instanceAvatarUrl }} from {json.dumps(roster_uri)};
+assert.equal(instanceAvatarUrl({{ id: 'off1', account_type: 'offline', player: 'Steve' }}), null);
+const ms1 = instanceAvatarUrl({{ id: 'ms1', account_type: 'microsoft', player: 'CaeliaEve', player_uuid: 'aaaa' }});
+const ms2 = instanceAvatarUrl({{ id: 'ms1', account_type: 'microsoft', player: 'CaeliaEve', player_uuid: 'bbbb' }});
+assert.match(ms1, /^\\/api\\/instances\\/ms1\\/avatar\\?v=[0-9a-f]{{8}}$/);
+assert.notEqual(ms1, ms2);
+const ygg = instanceAvatarUrl({{ id: 'y1', account_type: 'yggdrasil', player: 'Alex', auth_server_url: 'https://littleskin.cn/api/yggdrasil' }});
+assert.match(ygg, /^\\/api\\/instances\\/y1\\/avatar\\?v=[0-9a-f]{{8}}$/);
+console.log('OK');
+"""
+            proc = subprocess.run([node, "--input-type=module", "-e", script], capture_output=True, text=True, check=False)
+            self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
+            self.assertEqual(proc.stdout.strip(), "OK")

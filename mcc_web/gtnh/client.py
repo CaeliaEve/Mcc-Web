@@ -250,7 +250,7 @@ class GtnhClient:
             "state": self._state, "mode": self.mode, "engine": self.mode,
             "desired_online": self.desired_online, "in_game": self.in_game_status,
             "uptime_seconds": max(0, int(time.time() - self.start_time)) if self.start_time is not None else 0,
-            "pid": None, "target_server": self.target_server, "player": self.player,
+            "pid": None, "target_server": self.target_server, "player": self.player, "player_uuid": self.player_uuid,
             "dimension": self.dimension, "pending_auth": self.pending_auth,
             "auto_restart": self.auto_restart, "free_slots": self.inventory.free_player_slots(),
             "known_seed": self.known_seed, "last_gui_status": self.afk.last_gui_status,

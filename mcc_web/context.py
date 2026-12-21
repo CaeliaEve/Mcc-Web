@@ -19,6 +19,7 @@ from aiohttp import web
 
 from .audit import AuditLog
 from .config import AuthPrincipal, ConfigManager, ROOT_USER_ID, _block_coordinate, _token_digest
+from .gtnh.avatar import AvatarService
 from .gtnh.choice_presets import ChoicePresetManager
 from .gtnh.client import GtnhClient
 from .instances import MultiInstanceManager
@@ -240,6 +241,7 @@ class AppContext:
     backup_import_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     rate_limiter: DualRateLimiter = field(default_factory=DualRateLimiter)
     mfa_challenges: dict[str, dict[str, Any]] = field(default_factory=dict)
+    avatar_service: AvatarService = field(default_factory=AvatarService)
 
     def resolve_static_dir(self) -> str:
         server_mod = sys.modules.get("mcc_web.server")

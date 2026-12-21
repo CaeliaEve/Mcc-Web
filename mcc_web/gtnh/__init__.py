@@ -21,6 +21,7 @@ from .network import (
     resolve_minecraft_srv,
 )
 
+from .avatar import AvatarService, extract_skin_head_png
 from .server_utilities import ServerUtilitiesManager
 
 __all__ = [
@@ -28,6 +29,7 @@ __all__ = [
     "MAX_WAYPOINTS",
     "VALID_MODES",
     "VALID_WAYPOINT_CATEGORIES",
+    "AvatarService",
     "GtnhClient",
     "PacketTap",
     "ProxyError",
@@ -37,6 +39,7 @@ __all__ = [
     "WaypointStore",
     "_configure_socket",
     "compute_mod_diff",
+    "extract_skin_head_png",
     "get_mc_egress_status",
     "open_proxied_connection",
     "ping_minecraft_server",
