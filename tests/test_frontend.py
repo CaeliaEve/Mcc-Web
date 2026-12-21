@@ -1082,8 +1082,9 @@ class TestFrontend(AioHTTPTestCase):
             const {{ receiveAuthPrompt, maybeOpenMsAuthModal }} = await import({json.dumps(auth_url)});
             const {{ verificationLink }} = await import({json.dumps(format_url)});
             const {{ appState }} = await import({json.dumps(api_url)});
-            assert.equal(verificationLink('https://www.microsoft.com/link', 'ABCD1234'), 'https://www.microsoft.com/link?otc=ABCD1234');
-            assert.equal(verificationLink('https://evil.example/phish', 'ABCD1234'), 'https://www.microsoft.com/link?otc=ABCD1234');
+            assert.equal(verificationLink('https://www.microsoft.com/link', 'ABCD1234'), 'https://www.microsoft.com/link');
+            assert.equal(verificationLink('https://www.microsoft.com/link?otc=ABCD1234', 'ABCD1234'), 'https://www.microsoft.com/link');
+            assert.equal(verificationLink('https://evil.example/phish', 'ABCD1234'), 'https://www.microsoft.com/link');
 
             field('add-inst-account-type').value = 'microsoft';
             updateAddFields();
@@ -1097,7 +1098,7 @@ class TestFrontend(AioHTTPTestCase):
             // First seen via loadInstances/receiveStatus (autoOpen = false): caches prompt without opening modal.
             receiveAuthPrompt('ms_alt', payload, false);
             assert.equal(field('ms-auth-modal').hidden, true);
-            assert.equal(field('ms-auth-link').href, 'https://www.microsoft.com/link?otc=MZ8HPATF');
+            assert.equal(field('ms-auth-link').href, 'https://www.microsoft.com/link');
 
             // Subsequent live WS auth_prompt (autoOpen = true) MUST still open modal because opened was false!
             receiveAuthPrompt('ms_alt', payload, true);

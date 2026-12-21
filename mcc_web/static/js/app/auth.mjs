@@ -354,14 +354,14 @@ export function renderAuthPrompt() {
   if (!isDeviceCode) visible('ms-auth-modal', false);
 }
 
-export async function copyDeviceCode() {
+export async function copyDeviceCode({ silent = false } = {}) {
   const prompt = authPrompts.get(appState.activeId);
-  if (!prompt) return;
+  if (!prompt || !prompt.code) return;
   try {
     await navigator.clipboard.writeText(prompt.code);
     if (authPrompts.get(appState.activeId) === prompt) text('ms-auth-status', t('ms.copied'));
   } catch (_) {
-    if (authPrompts.get(appState.activeId) !== prompt) return;
+    if (silent || authPrompts.get(appState.activeId) !== prompt) return;
     const range = document.createRange();
     range.selectNodeContents($('ms-auth-code'));
     const selection = window.getSelection();

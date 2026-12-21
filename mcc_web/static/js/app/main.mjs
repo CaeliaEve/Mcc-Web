@@ -273,7 +273,8 @@ function bindControls() {
     $('btn-copy-ms-code').focus();
   });
   click(['btn-close-ms-auth'], () => visible('ms-auth-modal', false));
-  click(['btn-copy-ms-code'], run(copyDeviceCode));
+  click(['btn-copy-ms-code'], run(() => copyDeviceCode()));
+  click(['ms-auth-link'], () => { void copyDeviceCode({ silent: true }); });
   click(['btn-dismiss-auth-banner'], () => {
     const prompt = authPrompts.get(appState.activeId);
     if (prompt) prompt.dismissed = true;

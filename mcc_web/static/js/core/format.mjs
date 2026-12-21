@@ -137,14 +137,13 @@ export function verificationUrl(value) {
   return defaultVerificationUrl;
 }
 
-export function verificationLink(url, code) {
+export function verificationLink(url) {
   const base = verificationUrl(url);
-  if (!code) return base;
   try {
     const parsed = new URL(base);
     if ((parsed.hostname === 'www.microsoft.com' || parsed.hostname === 'microsoft.com')
-        && /^\/link\/?$/i.test(parsed.pathname) && !parsed.searchParams.has('otc')) {
-      parsed.searchParams.set('otc', code);
+        && /^\/link\/?$/i.test(parsed.pathname) && parsed.searchParams.has('otc')) {
+      parsed.searchParams.delete('otc');
       return parsed.href;
     }
   } catch (_) {
